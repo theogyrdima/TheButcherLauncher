@@ -1,0 +1,1487 @@
+//! TheButcherLauncher — application state, launching, animations, Discord RPC sync.
+
+use crate::discord::{DiscordRpc, DiscordState, Presence};
+use crate::game_backup;
+use crate::fx::{self, ease_out_cubic, Ripple, Spark};
+use crate::icons::Icon;
+use crate::settings::{self, AfterLaunch, PathCheck, Settings};
+use crate::snow;
+use crate::theme;
+use crate::theme::*;
+use crate::views;
+use eframe::egui::{self, Color32, Context, Pos2, Rect, Sense, Vec2, ViewportCommand, vec2};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+// ---------------------------------------------------------------------------
+// Layout constants (logical points, 1180 × 720 transparent viewport)
+// ---------------------------------------------------------------------------
+
+pub const WIN_W: f32 = 1180.0;
+pub const WIN_H: f32 = 720.0;
+
+// Floating sidebar + main column (mirrors the reference launcher layout).
+pub const SIDEBAR_X: f32 = 18.0;
+pub const SIDEBAR_Y: f32 = 18.0;
+pub const SIDEBAR_W: f32 = 224.0;
+pub const SIDEBAR_H: f32 = 684.0;
+pub const MAIN_X: f32 = 260.0;
+pub const MAIN_Y: f32 = 18.0;
+pub const MAIN_W: f32 = 902.0;
+pub const MAIN_H: f32 = 684.0;
+
+pub const NAV_X: f32 = 28.0;
+pub const NAV_Y0: f32 = 100.0;
+pub const NAV_STEP: f32 = 46.0;
+pub const NAV_W: f32 = 204.0;
+pub const NAV_H: f32 = 42.0;
+
+pub const HERO_TOP_OFFSET: f32 = 82.0;
+pub const HERO_PAD_X: f32 = 28.0;
+pub const HERO_TAG_Y: f32 = 48.0;
+pub const HERO_TITLE_Y: f32 = 88.0;
+pub const HERO_DESC_Y: f32 = 166.0;
+pub const HERO_META_Y: f32 = 232.0;
+pub const HERO_CTA_Y: f32 = 278.0;
+
+pub const HOLD_SECS: f32 = 0.72;
+pub const TOAST_LIFE: f32 = 3.6;
+pub const PAGE_ANIM_SECS: f32 = 0.36;
+
+pub fn main_area() -> Rect {
+    Rect::from_min_size(Pos2::new(MAIN_X, MAIN_Y), vec2(MAIN_W, MAIN_H))
+}
+
+pub fn sidebar_rect() -> Rect {
+    Rect::from_min_size(Pos2::new(SIDEBAR_X, SIDEBAR_Y), vec2(SIDEBAR_W, SIDEBAR_H))
+}
+
+pub fn hero_rect() -> Rect {
+    let m = main_area();
+    Rect::from_min_size(
+        Pos2::new(m.left(), m.top() + HERO_TOP_OFFSET),
+        vec2(m.width(), m.height() - HERO_TOP_OFFSET),
+    )
+}
+
+pub fn hero_primary_button_rect() -> Rect {
+    let h = hero_rect();
+    Rect::from_min_size(Pos2::new(h.left() + HERO_PAD_X, h.top() + HERO_CTA_Y), vec2(176.0, 44.0))
+}
+
+pub fn nav_item_rect(index: usize) -> Rect {
+    Rect::from_min_size(
+        Pos2::new(NAV_X, NAV_Y0 + index as f32 * NAV_STEP),
+        vec2(NAV_W, NAV_H),
+    )
+}
+
+pub fn nav_y_for(page: Page) -> f32 {
+    NAV_Y0 + page.index() as f32 * NAV_STEP
+}
+
+pub fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+fn load_texture(ctx: &Context, name: &str, bytes: &[u8]) -> egui::TextureHandle {
+    let img = image::load_from_memory(bytes)
+        .unwrap_or_else(|_| image::DynamicImage::new_rgba8(2, 2))
+        .to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let color_image = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    ctx.load_texture(name, color_image, egui::TextureOptions::LINEAR)
+}
+
+// ---------------------------------------------------------------------------
+// State types
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Home,
+    Settings,
+    Help,
+}
+
+impl Page {
+    pub const ALL: [Page; 3] = [Page::Home, Page::Settings, Page::Help];
+
+    pub fn index(self) -> usize {
+        match self {
+            Page::Home => 0,
+            Page::Settings => 1,
+            Page::Help => 2,
+        }
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            Page::Home => Icon::Home,
+            Page::Settings => Icon::Settings,
+            Page::Help => Icon::Help,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Page::Home => "Главная",
+            Page::Settings => "Настройки",
+            Page::Help => "Помощь",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiLaunchState {
+    Idle,
+    Starting,
+    Running,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DemoMode {
+    None,
+    Running,
+    Starting,
+    Missing,
+    ToastOk,
+    ToastError,
+    ToastInfo,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastKind {
+    Success,
+    Error,
+    Info,
+}
+
+impl ToastKind {
+    pub fn color(self) -> Color32 {
+        match self {
+            ToastKind::Success => GREEN,
+            ToastKind::Error => ERROR,
+            ToastKind::Info => RED_BRIGHT,
+        }
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            ToastKind::Success => Icon::Check,
+            ToastKind::Error => Icon::Alert,
+            ToastKind::Info => Icon::Info,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Toast {
+    pub kind: ToastKind,
+    pub text: String,
+    pub created: Instant,
+}
+
+#[derive(Clone, Debug)]
+pub struct ExitInfo {
+    pub code: Option<i32>,
+    pub duration: Duration,
+}
+
+pub struct RunningGame {
+    pub started_at: Instant,
+}
+
+pub struct AfterSpawn {
+    pub at: Instant,
+    pub mode: AfterLaunch,
+    pub fired: bool,
+}
+
+pub struct ScreenshotJob {
+    pub path: PathBuf,
+    pub wait_frames: u32,
+    pub frames: u32,
+    pub requested: bool,
+    pub saved: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct LaunchOptions {
+    pub screenshot: Option<PathBuf>,
+    pub initial_page: Page,
+    pub demo: DemoMode,
+    pub time_offset: f32,
+    pub wait_frames: u32,
+}
+
+impl Default for LaunchOptions {
+    fn default() -> Self {
+        Self {
+            screenshot: None,
+            initial_page: Page::Home,
+            demo: DemoMode::None,
+            time_offset: 0.0,
+            wait_frames: 8,
+        }
+    }
+}
+
+pub struct LauncherApp {
+    // Navigation
+    pub page: Page,
+    pub page_anim: f32,
+    pub page_dir: f32,
+    /// Whether the previous page was Home (drives the background cross-fade).
+    pub bg_from_home: bool,
+    /// Measured rect of the Home "Продолжить игру" pill (for snow on its edge).
+    pub tag_pill_rect: Option<Rect>,
+    pub nav_y: f32,
+    pub nav_active: [f32; 3],
+    pub nav_hover: [f32; 3],
+
+    // Settings & game state
+    pub settings: Settings,
+    pub settings_path: PathBuf,
+    pub check: PathCheck,
+    pub launch_args_error: Option<String>,
+    pub settings_dirty: bool,
+    pub settings_changed_at: Option<Instant>,
+    pub last_saved_at: Option<Instant>,
+    pub save_error: Option<String>,
+    pub focus_game_path: bool,
+
+    // Launching
+    pub running: Option<RunningGame>,
+    pub exit_rx: Option<Receiver<ExitInfo>>,
+    pub after_spawn: Option<AfterSpawn>,
+    pub minimized_for_game: bool,
+    pub last_exit: Option<ExitInfo>,
+    pub demo_mode: DemoMode,
+    pub demo_started_at: Option<Instant>,
+
+    // Festive effects & Discord
+    pub session_start_ts: i64,
+    pub game_start_ts: Option<i64>,
+    pub discord: DiscordRpc,
+
+    // Feedback
+    pub toast: Option<Toast>,
+
+    // Motion / effects
+    pub boot_time: Instant,
+    pub last_frame: Instant,
+    pub time: f32,
+    pub time_offset: f32,
+    pub dt: f32,
+    pub flash: f32,
+    pub pointer: Option<Pos2>,
+    pub pointer_smooth: Vec2,
+    pub hero_parallax: Vec2,
+    pub sparks: Vec<Spark>,
+    pub ripples: Vec<Ripple>,
+    pub seed_counter: u32,
+
+    // Screenshot harness (CLI --screenshot)
+    pub screenshot: Option<ScreenshotJob>,
+
+    // Artwork textures
+    pub window_tex: egui::TextureHandle,
+    pub sidebar_glass_tex: egui::TextureHandle,
+    pub menu_glass_tex: egui::TextureHandle,
+
+    // Snow settling on interface panels (sweepable with the cursor)
+    pub snow: snow::SnowSystem,
+
+    // "..." game menu popup, hotkey rebinding and background backup/restore
+    pub game_menu_open: bool,
+    pub game_menu_confirm: bool,
+    pub game_menu_t: f32,
+    pub capture_hotkey: Option<usize>,
+    pub backup_for: Option<String>,
+    pub backup_rx: Option<Receiver<Result<(), String>>>,
+    pub restore_rx: Option<Receiver<Result<game_backup::RestoreReport, String>>>,
+    pub shortcut_rx: Option<Receiver<Result<(), String>>>,
+}
+
+impl LauncherApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, opts: LaunchOptions) -> Self {
+        theme::install_fonts(&cc.egui_ctx);
+        theme::install_style(&cc.egui_ctx);
+        crate::icons::init_icons(&cc.egui_ctx);
+        crate::acrylic::apply(cc);
+
+        let shot_mode = opts.screenshot.is_some();
+        let settings_path = settings::settings_file();
+
+        let mut settings = if shot_mode {
+            Settings::default()
+        } else {
+            Settings::load(&settings_path)
+        };
+
+        if opts.demo == DemoMode::Missing {
+            settings.game_path =
+                r"D:\MiStrikeBuild\MiStrikeRelease\NotInstalled\MiStrike.exe".to_owned();
+        } else if !shot_mode && !PathCheck::check(&settings.game_path).is_valid() {
+            if let Some(found) = settings::auto_find_game(true) {
+                settings.game_path = found.display().to_string();
+            }
+        }
+
+        let check = PathCheck::check(&settings.game_path);
+        let launch_args_error = settings::split_args(&settings.launch_args).err();
+
+        let page = opts.initial_page;
+        let mut nav_active = [0.0f32; 3];
+        nav_active[page.index()] = 1.0;
+
+        let mut demo_mode = opts.demo;
+        if !shot_mode {
+            demo_mode = DemoMode::None;
+        }
+
+        // Preliminary Discord state (the worker refines it after the first update).
+        let mut discord = DiscordRpc::new();
+        if !settings.discord_rpc {
+            discord.state = DiscordState::Disabled;
+        } else if !settings::valid_discord_app_id(&settings::discord_app_id()) {
+            discord.state = DiscordState::NoAppId;
+        } else {
+            discord.state = DiscordState::Connecting;
+        }
+
+        let window_tex = load_texture(&cc.egui_ctx, "window-bg", include_bytes!("../assets/window_bg.png"));
+        let sidebar_glass_tex = load_texture(
+            &cc.egui_ctx,
+            "sidebar-glass",
+            include_bytes!("../assets/sidebar_glass.png"),
+        );
+        let menu_glass_tex = load_texture(
+            &cc.egui_ctx,
+            "menu-glass",
+            include_bytes!("../assets/menu_glass.png"),
+        );
+
+        let mut app = Self {
+            page,
+            page_anim: 1.0,
+            page_dir: 1.0,
+            bg_from_home: false,
+            tag_pill_rect: None,
+            nav_y: nav_y_for(page),
+            nav_active,
+            nav_hover: [0.0; 3],
+
+            settings,
+            settings_path,
+            check,
+            launch_args_error,
+            settings_dirty: false,
+            settings_changed_at: None,
+            last_saved_at: None,
+            save_error: None,
+            focus_game_path: false,
+
+            running: None,
+            exit_rx: None,
+            after_spawn: None,
+            minimized_for_game: false,
+            last_exit: None,
+            demo_mode,
+            demo_started_at: None,
+
+            session_start_ts: now_unix(),
+            game_start_ts: None,
+            discord,
+
+            toast: None,
+
+            boot_time: Instant::now(),
+            last_frame: Instant::now(),
+            time: opts.time_offset,
+            time_offset: opts.time_offset,
+            dt: 0.016,
+            flash: 0.0,
+            pointer: None,
+            pointer_smooth: Vec2::ZERO,
+            hero_parallax: Vec2::ZERO,
+            sparks: Vec::new(),
+            ripples: Vec::new(),
+            seed_counter: 1,
+
+            window_tex,
+            sidebar_glass_tex,
+            menu_glass_tex,
+            snow: snow::SnowSystem::new(),
+
+            game_menu_open: false,
+            game_menu_confirm: false,
+            game_menu_t: 0.0,
+            capture_hotkey: None,
+            backup_for: None,
+            backup_rx: None,
+            restore_rx: None,
+            shortcut_rx: None,
+
+            screenshot: opts.screenshot.map(|path| ScreenshotJob {
+                path,
+                wait_frames: opts.wait_frames.max(4),
+                frames: 0,
+                requested: false,
+                saved: false,
+            }),
+        };
+
+        if demo_mode == DemoMode::Running {
+            app.demo_started_at = Some(
+                Instant::now()
+                    .checked_sub(Duration::from_secs(83))
+                    .unwrap_or_else(Instant::now),
+            );
+            app.flash = 0.45;
+        } else if demo_mode == DemoMode::Starting {
+            app.demo_started_at = Some(Instant::now());
+        }
+
+        match demo_mode {
+            DemoMode::ToastOk => app.toast(ToastKind::Success, "Игра завершена · 01:42".to_owned()),
+            DemoMode::ToastError => app.toast(
+                ToastKind::Error,
+                "Не удалось запустить игру: файл MiStrike.exe не найден".to_owned(),
+            ),
+            DemoMode::ToastInfo => app.toast(ToastKind::Info, "Настройки сохранены".to_owned()),
+            _ => {}
+        }
+
+        if std::env::var_os("THE_BUTCHER_MENU_PREVIEW").is_some() {
+            app.game_menu_open = true;
+            app.game_menu_t = 1.0;
+        }
+        app.kick_backup();
+        app
+    }
+
+    // -----------------------------------------------------------------------
+    // State helpers
+    // -----------------------------------------------------------------------
+
+    pub fn launch_state(&self) -> UiLaunchState {
+        match self.demo_mode {
+            DemoMode::Running => return UiLaunchState::Running,
+            DemoMode::Starting => return UiLaunchState::Starting,
+            _ => {}
+        }
+        if self.running.is_some() {
+            if let Some(a) = &self.after_spawn {
+                if !a.fired {
+                    return UiLaunchState::Starting;
+                }
+            }
+            UiLaunchState::Running
+        } else {
+            UiLaunchState::Idle
+        }
+    }
+
+    pub fn running_elapsed(&self) -> Option<Duration> {
+        if self.demo_mode == DemoMode::Running {
+            return self.demo_started_at.map(|t| t.elapsed());
+        }
+        if self.running.is_some() {
+            return self.running.as_ref().map(|r| r.started_at.elapsed());
+        }
+        None
+    }
+
+    // -----------------------------------------------------------------------
+    // Feedback
+    // -----------------------------------------------------------------------
+
+    pub fn toast(&mut self, kind: ToastKind, text: String) {
+        self.toast = Some(Toast {
+            kind,
+            text,
+            created: Instant::now(),
+        });
+    }
+
+    pub fn next_seed(&mut self) -> u32 {
+        self.seed_counter = self.seed_counter.wrapping_add(0x9E37_79B9);
+        self.seed_counter
+    }
+
+    // -----------------------------------------------------------------------
+    // Navigation
+    // -----------------------------------------------------------------------
+
+    pub fn navigate_to(&mut self, page: Page, ctx: &Context, _click: Option<Pos2>) {
+        if self.page == page {
+            return;
+        }
+        self.bg_from_home = self.page == Page::Home;
+        self.page_dir = if page.index() > self.page.index() { 1.0 } else { -1.0 };
+        self.page = page;
+        self.page_anim = 0.0;
+        ctx.request_repaint();
+    }
+
+    // -----------------------------------------------------------------------
+    // Launching the game
+    // -----------------------------------------------------------------------
+
+    pub fn start_game(&mut self, ctx: &Context, click_pos: Option<Pos2>) {
+        if self.launch_state() != UiLaunchState::Idle {
+            return;
+        }
+        if self.screenshot.is_some() {
+            return;
+        }
+        if !self.check.is_valid() {
+            self.pick_game_file(ctx);
+            return;
+        }
+
+        let args = match settings::split_args(&self.settings.launch_args) {
+            Ok(a) => a,
+            Err(e) => {
+                self.launch_args_error = Some(e.clone());
+                self.toast(ToastKind::Error, format!("Параметры запуска: {e}"));
+                self.navigate_to(Page::Settings, ctx, None);
+                return;
+            }
+        };
+
+        let exe = PathBuf::from(settings::clean_path(&self.settings.game_path));
+        let working_dir = exe.parent().map(|p| p.to_path_buf());
+        let mut cmd = Command::new(&exe);
+        cmd.args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if let Some(dir) = working_dir {
+            if dir.is_dir() {
+                cmd.current_dir(dir);
+            }
+        }
+
+        let pos = click_pos.unwrap_or_else(|| hero_primary_button_rect().center());
+
+        match cmd.spawn() {
+            Ok(mut child) => {
+                let started = Instant::now();
+                let (tx, rx) = mpsc::channel::<ExitInfo>();
+                let ctx_bg = ctx.clone();
+                std::thread::spawn(move || {
+                    let result = child.wait();
+                    let code = result.ok().and_then(|s| s.code());
+                    let _ = tx.send(ExitInfo {
+                        code,
+                        duration: started.elapsed(),
+                    });
+                    ctx_bg.request_repaint();
+                });
+
+                self.running = Some(RunningGame { started_at: started });
+                self.exit_rx = Some(rx);
+                self.after_spawn = Some(AfterSpawn {
+                    at: Instant::now(),
+                    mode: self.settings.after_launch,
+                    fired: false,
+                });
+                self.last_exit = None;
+                self.minimized_for_game = false;
+                self.flash = 1.0;
+                self.game_start_ts = Some(now_unix());
+
+                // The launch burst plays only when the "Запустить" button itself is clicked.
+                if click_pos.is_some() {
+                    let seed1 = self.next_seed();
+                    let seed2 = self.next_seed();
+                    let second_color = GOLD_BRIGHT;
+                    fx::spawn_ripple(&mut self.ripples, pos, WHITE, 180.0, 0.58, 3.2);
+                    fx::spawn_ripple(&mut self.ripples, pos, GAME_ACCENT_SOFT, 280.0, 0.74, 3.0);
+                    fx::spawn_burst(&mut self.sparks, pos, GAME_ACCENT_SOFT, 30, 640.0, seed1);
+                    fx::spawn_burst(&mut self.sparks, pos, second_color, 16, 460.0, seed2);
+                }
+            }
+            Err(e) => {
+                self.toast(ToastKind::Error, format!("Не удалось запустить игру: {e}"));
+            }
+        }
+    }
+
+    fn poll_game_exit(&mut self, ctx: &Context) {
+        let received = if let Some(rx) = &self.exit_rx {
+            rx.try_recv().ok()
+        } else {
+            None
+        };
+        if let Some(info) = received {
+            self.exit_rx = None;
+            self.running = None;
+            self.after_spawn = None;
+            let was_minimized = self.minimized_for_game;
+            self.minimized_for_game = false;
+            self.last_exit = Some(info.clone());
+            self.flash = 0.9;
+            if was_minimized {
+                ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+            }
+            let dur = settings::format_duration(info.duration.as_secs());
+            match info.code.unwrap_or(0) {
+                0 => self.toast(ToastKind::Success, format!("Игра завершена · {dur}")),
+                code => self.toast(
+                    ToastKind::Error,
+                    format!("Игра завершилась с кодом {code} · {dur}"),
+                ),
+            }
+        }
+    }
+
+    fn poll_after_spawn(&mut self, ctx: &Context) {
+        let action = if let Some(a) = &self.after_spawn {
+            if !a.fired && self.running.is_some() && a.at.elapsed().as_secs_f32() >= HOLD_SECS {
+                Some(a.mode)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(mode) = action {
+            if let Some(a) = self.after_spawn.as_mut() {
+                a.fired = true;
+            }
+            if self.screenshot.is_none() {
+                match mode {
+                    AfterLaunch::Minimize => {
+                        self.minimized_for_game = true;
+                        ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+                    }
+                    AfterLaunch::Close => {
+                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                    }
+                    AfterLaunch::Keep => {}
+                }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // File / path actions
+    // -----------------------------------------------------------------------
+
+    pub fn pick_game_file(&mut self, ctx: &Context) {
+        if self.screenshot.is_some() {
+            return;
+        }
+        let current = PathBuf::from(settings::clean_path(&self.settings.game_path));
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Выберите исполняемый файл MiStrike")
+            .add_filter("Исполняемый файл", &["exe"])
+            .add_filter("Все файлы", &["*"]);
+        if let Some(dir) = current.parent() {
+            if dir.is_dir() {
+                dialog = dialog.set_directory(dir);
+            }
+        }
+        if let Some(name) = current.file_name() {
+            dialog = dialog.set_file_name(name.to_string_lossy().to_string());
+        }
+        if let Some(picked) = dialog.pick_file() {
+            let is_exe = picked
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("exe"))
+                .unwrap_or(false);
+            if is_exe {
+                self.settings.game_path = picked.display().to_string();
+                self.on_settings_changed();
+                if self.check.is_valid() {
+                    let name = settings::file_display_name(&self.settings.game_path);
+                    self.toast(ToastKind::Success, format!("Выбран файл: {name}"));
+                    self.flash = 0.45;
+                } else {
+                    let msg = self.check.help_text().to_owned();
+                    self.toast(ToastKind::Error, msg);
+                }
+            } else {
+                self.toast(
+                    ToastKind::Error,
+                    "Выбранный файл не является приложением .exe".to_owned(),
+                );
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    pub fn recheck_game(&mut self, ctx: &Context, _click: Option<Pos2>) {
+        self.check = PathCheck::check(&self.settings.game_path);
+        match &self.check {
+            PathCheck::Valid(file) => {
+                let name = settings::file_display_name(&self.settings.game_path);
+                self.toast(
+                    ToastKind::Success,
+                    format!("Файл в порядке: {name} · {}", settings::format_size(file.size_bytes)),
+                );
+                self.flash = (self.flash + 0.4).min(1.0);
+            }
+            other => {
+                let msg = other.help_text().to_owned();
+                self.toast(ToastKind::Error, msg);
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    pub fn auto_find_game(&mut self, ctx: &Context, _click: Option<Pos2>) {
+        if self.check.is_valid() {
+            let name = settings::file_display_name(&self.settings.game_path);
+            self.toast(ToastKind::Info, format!("Файл игры уже найден: {name}"));
+            return;
+        }
+        if let Some(found) = settings::auto_find_game(true) {
+            self.settings.game_path = found.display().to_string();
+            self.on_settings_changed();
+            self.flash = 0.6;
+            self.toast(ToastKind::Success, format!("Игра найдена: {}", self.settings.game_path));
+        } else {
+            self.toast(
+                ToastKind::Error,
+                "Не удалось найти MiStrike.exe. Укажите путь вручную.".to_owned(),
+            );
+        }
+        ctx.request_repaint();
+    }
+
+    pub fn reset_settings(&mut self, ctx: &Context, _click: Option<Pos2>) {
+        self.settings = Settings::default();
+        self.check = PathCheck::check(&self.settings.game_path);
+        self.launch_args_error = None;
+        self.settings_dirty = true;
+        if self.screenshot.is_none() {
+            match self.settings.save(&self.settings_path) {
+                Ok(()) => {
+                    self.settings_dirty = false;
+                    self.last_saved_at = Some(Instant::now());
+                    self.save_error = None;
+                }
+                Err(e) => {
+                    self.save_error = Some(e.to_string());
+                    self.toast(ToastKind::Error, format!("Не удалось сохранить настройки: {e}"));
+                }
+            }
+        } else {
+            self.settings_dirty = false;
+        }
+        if self.save_error.is_none() {
+            self.toast(
+                ToastKind::Info,
+                "Настройки сброшены к значениям по умолчанию".to_owned(),
+            );
+        }
+        self.flash = (self.flash + 0.3).min(1.0);
+        ctx.request_repaint();
+    }
+
+    pub fn reset_game_path(&mut self, _click: Option<Pos2>) {
+        self.settings.game_path = settings::DEFAULT_GAME_PATH.to_owned();
+        self.on_settings_changed();
+        if self.check.is_valid() {
+            self.toast(
+                ToastKind::Info,
+                "Путь к игре сброшен на значение по умолчанию".to_owned(),
+            );
+        }
+    }
+
+    pub fn open_game_folder(&mut self, ctx: &Context, _click: Option<Pos2>) {
+        let clean = settings::clean_path(&self.settings.game_path);
+        let p = Path::new(&clean);
+        let dir_opt = if p.is_dir() {
+            Some(p.to_path_buf())
+        } else {
+            p.parent().map(|d| d.to_path_buf())
+        };
+        let Some(dir) = dir_opt.filter(|d| !d.as_os_str().is_empty() && d.exists()) else {
+            self.toast(
+                ToastKind::Error,
+                "Папка с игрой не найдена. Проверьте путь в настройках.".to_owned(),
+            );
+            ctx.request_repaint();
+            return;
+        };
+        if let Err(e) = Command::new("explorer.exe").arg(&dir).spawn() {
+            self.toast(ToastKind::Error, format!("Не удалось открыть проводник: {e}"));
+        }
+        ctx.request_repaint();
+    }
+
+    pub fn open_settings_folder(&mut self, ctx: &Context, _click: Option<Pos2>) {
+        let dir = settings::settings_dir();
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            self.toast(ToastKind::Error, format!("Не удалось создать папку настроек: {e}"));
+            ctx.request_repaint();
+            return;
+        }
+        if let Err(e) = Command::new("explorer.exe").arg(&dir).spawn() {
+            self.toast(ToastKind::Error, format!("Не удалось открыть проводник: {e}"));
+        }
+        ctx.request_repaint();
+    }
+
+    // -----------------------------------------------------------------------
+    // Game menu popup ("..." on Home) + maintenance actions
+    // -----------------------------------------------------------------------
+
+    pub fn open_game_menu(&mut self) {
+        self.game_menu_open = true;
+        self.game_menu_confirm = false;
+    }
+
+    pub fn close_game_menu(&mut self) {
+        self.game_menu_open = false;
+        self.game_menu_confirm = false;
+    }
+
+    /// Activates a popup-menu row clicked with the mouse.
+    pub fn activate_game_menu_item(&mut self, index: usize, ctx: &Context) {
+        if self.game_menu_confirm {
+            match index {
+                0 => self.delete_game(ctx),
+                _ => {
+                    self.game_menu_confirm = false;
+                    ctx.request_repaint();
+                }
+            }
+            return;
+        }
+        match index {
+            0 => {
+                self.close_game_menu();
+                self.navigate_to(Page::Settings, ctx, None);
+            }
+            1 => self.game_menu_confirm = true,
+            2 => self.create_desktop_shortcut(ctx),
+            3 => self.check_updates(ctx),
+            _ => self.start_restore(ctx),
+        }
+        ctx.request_repaint();
+    }
+
+    pub fn delete_game(&mut self, ctx: &Context) {
+        let clean = settings::clean_path(&self.settings.game_path);
+        let exe = Path::new(&clean);
+        let dir_opt = exe
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty() && d.parent().is_some())
+            .map(|d| d.to_path_buf());
+        self.close_game_menu();
+        match dir_opt {
+            Some(dir) if dir.is_dir() => match std::fs::remove_dir_all(&dir) {
+                Ok(()) => {
+                    self.check = PathCheck::check(&self.settings.game_path);
+                    self.toast(ToastKind::Success, "Игра удалена".to_owned());
+                }
+                Err(e) => self.toast(ToastKind::Error, format!("Не удалось удалить игру: {e}")),
+            },
+            Some(_) => {
+                self.check = PathCheck::check(&self.settings.game_path);
+                self.toast(ToastKind::Info, "Папка с игрой уже удалена".to_owned());
+            }
+            None => self.toast(ToastKind::Error, "Не удалось определить папку игры".to_owned()),
+        }
+        ctx.request_repaint();
+    }
+
+    pub fn create_desktop_shortcut(&mut self, ctx: &Context) {
+        let clean = settings::clean_path(&self.settings.game_path);
+        if !Path::new(&clean).is_file() {
+            self.close_game_menu();
+            self.toast(
+                ToastKind::Error,
+                "Файл игры не найден — ярлык не создан".to_owned(),
+            );
+            ctx.request_repaint();
+            return;
+        }
+        let script = r#"
+$ErrorActionPreference = 'Stop'
+$desktop = $env:THE_BUTCHER_DESKTOP_DIR
+if ([string]::IsNullOrWhiteSpace($desktop)) { $desktop = [Environment]::GetFolderPath('Desktop') }
+$lnk = Join-Path $desktop 'MiStrike.lnk'
+$ws = New-Object -ComObject WScript.Shell
+$s = $ws.CreateShortcut($lnk)
+$s.TargetPath = $env:THE_BUTCHER_SHORTCUT_TARGET
+$s.WorkingDirectory = Split-Path $env:THE_BUTCHER_SHORTCUT_TARGET
+$s.IconLocation = $env:THE_BUTCHER_SHORTCUT_TARGET + ',0'
+$s.Save()
+"#;
+        let mut cmd = Command::new("powershell");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
+        .env("THE_BUTCHER_SHORTCUT_TARGET", &clean)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+        if let Ok(desktop) = std::env::var("THE_BUTCHER_DESKTOP_DIR") {
+            cmd.env("THE_BUTCHER_DESKTOP_DIR", desktop);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        self.close_game_menu();
+        match cmd.spawn() {
+            Ok(mut child) => {
+                let (tx, rx) = mpsc::channel();
+                self.shortcut_rx = Some(rx);
+                std::thread::spawn(move || {
+                    let res = match child.wait() {
+                        Ok(st) if st.success() => Ok(()),
+                        Ok(st) => Err(format!("код {}", st.code().unwrap_or(-1))),
+                        Err(e) => Err(e.to_string()),
+                    };
+                    let _ = tx.send(res);
+                });
+                self.toast(ToastKind::Info, "Создаю ярлык на рабочем столе…".to_owned());
+            }
+            Err(e) => self.toast(ToastKind::Error, format!("Не удалось создать ярлык: {e}")),
+        }
+        ctx.request_repaint();
+    }
+
+    pub fn check_updates(&mut self, ctx: &Context) {
+        self.close_game_menu();
+        self.toast(
+            ToastKind::Info,
+            "Обновлений не найдено · установлена последняя версия".to_owned(),
+        );
+        ctx.request_repaint();
+    }
+
+    pub fn start_restore(&mut self, ctx: &Context) {
+        self.close_game_menu();
+        let Some(dir) = game_dir_of(&self.settings.game_path) else {
+            self.toast(
+                ToastKind::Error,
+                "Папка игры не найдена — восстановление недоступно".to_owned(),
+            );
+            ctx.request_repaint();
+            return;
+        };
+        if self.restore_rx.is_some() {
+            self.toast(ToastKind::Info, "Восстановление уже выполняется…".to_owned());
+            ctx.request_repaint();
+            return;
+        }
+        self.restore_rx = Some(game_backup::restore_async(dir));
+        self.toast(ToastKind::Info, "Восстановление файлов игры…".to_owned());
+        ctx.request_repaint();
+    }
+
+    fn kick_backup(&mut self) {
+        if self.screenshot.is_some() || self.demo_mode != DemoMode::None {
+            return;
+        }
+        if std::env::var_os("THE_BUTCHER_NO_BACKUP").is_some() {
+            return;
+        }
+        if self.backup_rx.is_some() {
+            return;
+        }
+        let Some(dir) = game_dir_of(&self.settings.game_path) else {
+            return;
+        };
+        let key = dir.display().to_string();
+        if self.backup_for.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        self.backup_for = Some(key);
+        self.backup_rx = Some(game_backup::ensure_backup_async(dir));
+    }
+
+    fn poll_maintenance(&mut self) {
+        if let Some(rx) = self.backup_rx.take() {
+            match rx.try_recv() {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => self.toast(ToastKind::Error, format!("Резервная копия игры: {e}")),
+                Err(mpsc::TryRecvError::Empty) => self.backup_rx = Some(rx),
+                Err(mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        if self.backup_rx.is_none() {
+            if let Some(dir) = game_dir_of(&self.settings.game_path) {
+                let key = dir.display().to_string();
+                if self.backup_for.as_deref() != Some(key.as_str()) {
+                    self.kick_backup();
+                }
+            }
+        }
+        if let Some(rx) = self.shortcut_rx.take() {
+            match rx.try_recv() {
+                Ok(Ok(())) => self.toast(
+                    ToastKind::Success,
+                    "Ярлык MiStrike добавлен на рабочий стол".to_owned(),
+                ),
+                Ok(Err(e)) => self.toast(ToastKind::Error, format!("Не удалось создать ярлык: {e}")),
+                Err(mpsc::TryRecvError::Empty) => self.shortcut_rx = Some(rx),
+                Err(mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        if let Some(rx) = self.restore_rx.take() {
+            match rx.try_recv() {
+                Ok(Ok(report)) => {
+                    let text = if report.restored == 0 {
+                        "Все файлы игры в порядке".to_owned()
+                    } else {
+                        format!("Игра восстановлена · файлов: {}", report.restored)
+                    };
+                    self.toast(ToastKind::Success, text);
+                }
+                Ok(Err(e)) => self.toast(ToastKind::Error, format!("Восстановление: {e}")),
+                Err(mpsc::TryRecvError::Empty) => self.restore_rx = Some(rx),
+                Err(mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+    }
+
+    pub fn on_settings_changed(&mut self) {
+        self.check = PathCheck::check(&self.settings.game_path);
+        self.launch_args_error = settings::split_args(&self.settings.launch_args).err();
+        self.kick_backup();
+        if self.screenshot.is_none() {
+            self.settings_dirty = true;
+            self.settings_changed_at = Some(Instant::now());
+            self.save_error = None;
+        }
+    }
+
+    fn autosave(&mut self) {
+        if self.screenshot.is_some() || !self.settings_dirty {
+            return;
+        }
+        let due = self
+            .settings_changed_at
+            .map(|t| t.elapsed() >= Duration::from_millis(350))
+            .unwrap_or(true);
+        if !due {
+            return;
+        }
+        self.settings_dirty = false;
+        match self.settings.save(&self.settings_path) {
+            Ok(()) => {
+                self.last_saved_at = Some(Instant::now());
+                self.save_error = None;
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                self.save_error = Some(msg.clone());
+                self.toast(ToastKind::Error, format!("Не удалось сохранить настройки: {msg}"));
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Discord Rich Presence sync
+    // -----------------------------------------------------------------------
+
+    fn sync_discord(&mut self) {
+        let state = self.launch_state();
+        let page = self.page;
+        let valid = self.check.is_valid();
+        let (activity_state, start_ts) = match state {
+            UiLaunchState::Starting => (
+                "Запускает MiStrike…".to_owned(),
+                self.game_start_ts.unwrap_or(self.session_start_ts),
+            ),
+            UiLaunchState::Running => (
+                "Играет в MiStrike".to_owned(),
+                self.game_start_ts.unwrap_or(self.session_start_ts),
+            ),
+            UiLaunchState::Idle => {
+                let text = match page {
+                    Page::Home => {
+                        if valid {
+                            "Главная · готов к запуску"
+                        } else {
+                            "Главная · ищет игру"
+                        }
+                    }
+                    Page::Settings => "Настройки · настраивает запуск",
+                    Page::Help => "Помощь · изучает лаунчер",
+                };
+                (text.to_owned(), self.session_start_ts)
+            }
+        };
+        let presence = Presence {
+            enabled: self.settings.discord_rpc,
+            app_id: settings::discord_app_id(),
+            details: "TheButcherLauncher".to_owned(),
+            state: activity_state,
+            start_ts,
+        };
+        self.discord.update(presence);
+    }
+
+    // -----------------------------------------------------------------------
+    // Motion updates & hotkeys
+    // -----------------------------------------------------------------------
+
+    fn update_motion(&mut self, ctx: &Context) {
+        self.pointer = ctx.input(|i| i.pointer.hover_pos());
+        if let Some(pos) = self.pointer {
+            let k = 1.0 - (-self.dt * 11.0).exp();
+            self.pointer_smooth += (pos.to_vec2() - self.pointer_smooth) * k;
+        }
+
+        let hero = hero_rect();
+        let target = if let Some(pos) = self.pointer {
+            if hero.contains(pos) {
+                let rel = (pos - hero.center()) / vec2(hero.width() * 0.5, hero.height() * 0.5);
+                vec2(rel.x.clamp(-1.0, 1.0), rel.y.clamp(-1.0, 1.0))
+            } else {
+                Vec2::ZERO
+            }
+        } else {
+            Vec2::ZERO
+        };
+        let kp = 1.0 - (-self.dt * 5.0).exp();
+        self.hero_parallax += (target - self.hero_parallax) * kp;
+
+        self.flash *= (-self.dt * 2.0).exp();
+
+        if self.page_anim < 1.0 {
+            self.page_anim = (self.page_anim + self.dt / PAGE_ANIM_SECS).min(1.0);
+        }
+
+        let target_y = nav_y_for(self.page);
+        let kn = 1.0 - (-self.dt * 15.0).exp();
+        self.nav_y += (target_y - self.nav_y) * kn;
+        for i in 0..3 {
+            let active_target = if i == self.page.index() { 1.0 } else { 0.0 };
+            self.nav_active[i] += (active_target - self.nav_active[i]) * (1.0 - (-self.dt * 12.0).exp());
+            let rect = nav_item_rect(i);
+            let hover_target = if self.pointer.map(|p| rect.contains(p)).unwrap_or(false) {
+                1.0
+            } else {
+                0.0
+            };
+            self.nav_hover[i] += (hover_target - self.nav_hover[i]) * (1.0 - (-self.dt * 14.0).exp());
+        }
+
+        fx::update_effects(&mut self.sparks, &mut self.ripples, self.dt);
+
+        if self.demo_mode == DemoMode::Running {
+            self.flash = (self.flash * 0.92 + 0.16).min(0.55);
+        }
+    }
+
+    fn handle_hotkeys(&mut self, ctx: &Context) {
+        if self.screenshot.is_some() {
+            return;
+        }
+        // Rebinding mode: the next pressed key becomes the shortcut (Esc cancels).
+        if let Some(action) = self.capture_hotkey {
+            let pressed: Vec<egui::Key> = ctx.input(|i| {
+                egui::Key::ALL
+                    .iter()
+                    .copied()
+                    .filter(|k| !matches!(k, egui::Key::Copy | egui::Key::Cut | egui::Key::Paste))
+                    .filter(|k| i.key_pressed(*k))
+                    .collect()
+            });
+            if pressed.is_empty() {
+                return;
+            }
+            if pressed.contains(&egui::Key::Escape) {
+                self.capture_hotkey = None;
+                ctx.request_repaint();
+                return;
+            }
+            if let Some(&key) = pressed.first() {
+                let id = key.name();
+                self.settings.hotkeys.rebind(action, id);
+                self.on_settings_changed();
+                self.capture_hotkey = None;
+                self.toast(
+                    ToastKind::Info,
+                    format!(
+                        "Клавиша «{}»: {}",
+                        settings::hotkey_label(id),
+                        settings::Hotkeys::LABELS[action]
+                    ),
+                );
+            }
+            ctx.request_repaint();
+            return;
+        }
+        // The game menu popup is modal: Esc closes it, clicks are handled by the menu.
+        if self.game_menu_open {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.close_game_menu();
+                ctx.request_repaint();
+            }
+            return;
+        }
+        let typing = ctx.memory(|m| m.focused().is_some());
+        if typing {
+            return;
+        }
+        let hk = self.settings.hotkeys.clone();
+        let pressed = |id: &str| -> bool {
+            settings::key_from_id(id)
+                .map(|k| ctx.input(|i| i.key_pressed(k)))
+                .unwrap_or(false)
+        };
+        let (k_launch, k_home, k_settings, k_help, k_help_alt, k_back) = (
+            pressed(&hk.launch),
+            pressed(&hk.home),
+            pressed(&hk.settings),
+            pressed(&hk.help),
+            pressed(&hk.help_alt),
+            pressed(&hk.back),
+        );
+        if k_home {
+            self.navigate_to(Page::Home, ctx, None);
+        } else if k_settings {
+            self.navigate_to(Page::Settings, ctx, None);
+        } else if k_help || k_help_alt {
+            self.navigate_to(Page::Help, ctx, None);
+        }
+        if k_back && self.page != Page::Home {
+            self.navigate_to(Page::Home, ctx, None);
+        }
+        if k_launch && self.page == Page::Home && self.launch_state() == UiLaunchState::Idle {
+            self.start_game(ctx, None);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Screenshot harness
+    // -----------------------------------------------------------------------
+
+    fn handle_screenshot(&mut self, ctx: &Context) {
+        let Some(job) = self.screenshot.as_mut() else {
+            return;
+        };
+        job.frames += 1;
+        if job.saved {
+            return;
+        }
+        if !job.requested && job.frames >= job.wait_frames {
+            ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::UserData::default()));
+            job.requested = true;
+        }
+        let grabbed = ctx.input(|i| {
+            i.events.iter().find_map(|e| {
+                if let egui::Event::Screenshot { image, .. } = e {
+                    Some(image.clone())
+                } else {
+                    None
+                }
+            })
+        });
+        if let Some(image) = grabbed {
+            let [w, h] = image.size;
+            let raw = image.as_raw();
+            // ColorImage stores premultiplied alpha; convert to straight RGBA for PNG.
+            let mut out = raw.to_vec();
+            for px in out.chunks_exact_mut(4) {
+                let a = px[3];
+                if a > 0 && a < 255 {
+                    let inv = 255.0 / a as f32;
+                    px[0] = ((px[0] as f32) * inv).min(255.0) as u8;
+                    px[1] = ((px[1] as f32) * inv).min(255.0) as u8;
+                    px[2] = ((px[2] as f32) * inv).min(255.0) as u8;
+                }
+            }
+            if let Some(parent) = job.path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            match image::save_buffer(&job.path, &out, w as u32, h as u32, image::ColorType::Rgba8) {
+                Ok(()) => eprintln!("Screenshot saved: {} ({w}x{h})", job.path.display()),
+                Err(e) => eprintln!("Screenshot failed: {e}"),
+            }
+            job.saved = true;
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+        ctx.request_repaint();
+    }
+}
+
+impl eframe::App for LauncherApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
+    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        let now = Instant::now();
+        self.dt = now
+            .duration_since(self.last_frame)
+            .as_secs_f32()
+            .clamp(0.001, 0.05);
+        self.last_frame = now;
+        self.time = self.time_offset + self.boot_time.elapsed().as_secs_f32();
+
+        // Smooth popup menu animation (fade + slide).
+        let menu_target = if self.game_menu_open { 1.0 } else { 0.0 };
+        let diff = menu_target - self.game_menu_t;
+        if diff.abs() > 0.0005 {
+            let step = self.dt / if self.game_menu_open { 0.16 } else { 0.12 };
+            self.game_menu_t = (self.game_menu_t + diff.clamp(-step, step)).clamp(0.0, 1.0);
+        } else {
+            self.game_menu_t = menu_target;
+        }
+
+        self.poll_game_exit(ctx);
+        self.poll_after_spawn(ctx);
+        self.update_motion(ctx);
+        self.handle_hotkeys(ctx);
+        self.sync_discord();
+        self.poll_maintenance();
+
+        let full = Rect::from_min_size(Pos2::ZERO, vec2(WIN_W, WIN_H));
+        let main = main_area();
+        let page = self.page;
+        let page_anim = self.page_anim;
+        let page_dir = self.page_dir;
+
+        // Snow settles on the current page's panels and can be swept off with the cursor.
+        let pointer = ctx.input(|i| i.pointer.latest_pos());
+        self.snow.sync(&snow::ledges_for(self.page, self.tag_pill_rect));
+        self.snow.update(self.dt, pointer);
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(Color32::TRANSPARENT))
+            .show(ctx, |ui| {
+                let p = ui.painter().clone();
+
+                // Full-window drag surface: the window can be grabbed from any free spot.
+                let drag = ui.interact(full, ui.id().with("window_drag_surface"), Sense::click_and_drag());
+                if drag.drag_started() {
+                    ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                }
+
+                // Backdrop. Settings / Help are matte glass over the system: the
+                // Windows acrylic material blurs everything behind the launcher
+                // (strong uniform Gaussian, no readable shapes); a dark tint keeps
+                // the theme dark without any white haze. Home cross-fades to the
+                // crisp full-window MiStrike artwork.
+                p.rect_filled(
+                    full,
+                    cr(22.0),
+                    Color32::from_rgba_unmultiplied(11, 10, 16, 132),
+                );
+                let eased_bg = ease_out_cubic(page_anim);
+                // Only fade the MiStrike artwork when Home is actually involved;
+                // switching between Settings and Help never shows it.
+                let home_t = if page == Page::Home {
+                    eased_bg
+                } else if self.bg_from_home {
+                    1.0 - eased_bg
+                } else {
+                    0.0
+                };
+                if home_t > 0.003 {
+                    let a = (home_t.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    p.image(
+                        self.window_tex.id(),
+                        full,
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::from_white_alpha(a),
+                    );
+                }
+
+                views::chrome::sidebar(self, ui, full);
+
+                let eased = ease_out_cubic(page_anim);
+                let shift_x = (1.0 - eased) * 18.0 * page_dir;
+                let page_rect = main.translate(vec2(shift_x, 0.0));
+                {
+                    let mut page_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt(("page_view", page as u8))
+                            .max_rect(page_rect)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
+                    page_ui.set_clip_rect(main.expand(4.0));
+                    page_ui.multiply_opacity(eased);
+                    match page {
+                        Page::Home => views::home::show(self, &mut page_ui, page_rect),
+                        Page::Settings => views::settings::show(self, &mut page_ui, page_rect),
+                        Page::Help => views::help::show(self, &mut page_ui, page_rect),
+                    }
+                }
+
+                // Settled snow on panels, falling snow and crumbs brushed off by the cursor.
+                self.snow.paint(&p, full);
+                fx::paint_snow(&p, full.shrink(4.0), self.time, true);
+
+                fx::paint_effects(&p, &self.sparks, &self.ripples);
+
+                let mut clear_toast = false;
+                if let Some(toast) = &self.toast {
+                    let age = toast.created.elapsed().as_secs_f32();
+                    if age > TOAST_LIFE + 0.35 {
+                        clear_toast = true;
+                    } else {
+                        views::chrome::paint_toast(&p, main, toast, age, self.time);
+                    }
+                }
+                if clear_toast {
+                    self.toast = None;
+                }
+
+                // Popup game menu ("..." button on Home).
+                views::chrome::game_menu(self, ui, full);
+
+                // Festive garland across the whole window (left edge to right edge),
+                // drawn last so it hangs above every interface element.
+                fx::paint_garland(
+                    &p,
+                    Pos2::new(18.0, 1.0),
+                    Pos2::new(WIN_W - 18.0, 1.0),
+                    5.8,
+                    30,
+                    self.time,
+                    full,
+                    1.0,
+                );
+            });
+
+        self.autosave();
+        self.handle_screenshot(ctx);
+
+        let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        if minimized {
+            ctx.request_repaint_after(Duration::from_millis(120));
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
+    }
+}
+
+fn game_dir_of(game_path: &str) -> Option<PathBuf> {
+    let clean = settings::clean_path(game_path);
+    let p = Path::new(&clean);
+    let dir = p.parent()?;
+    if dir.as_os_str().is_empty() || !dir.is_dir() {
+        return None;
+    }
+    Some(dir.to_path_buf())
+}

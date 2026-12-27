@@ -1,0 +1,518 @@
+//! Persistent launcher settings, game path validation and command-line parsing.
+
+use chrono::{DateTime, Local};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+pub const APP_NAME: &str = "TheButcherLauncher";
+pub const APP_VERSION: &str = "0.1.0";
+pub const SETTINGS_DIR_NAME: &str = "TheButcherLauncher";
+pub const DEFAULT_GAME_PATH: &str = r"D:\MiStrikeBuild\MiStrikeRelease\MiStrike.exe";
+
+/// Built-in Discord Application ID of TheButcherLauncher.
+pub const DEFAULT_DISCORD_APP_ID: &str = "1586770905374392382";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AfterLaunch {
+    Minimize,
+    Close,
+    Keep,
+}
+
+impl Default for AfterLaunch {
+    fn default() -> Self {
+        Self::Minimize
+    }
+}
+
+impl AfterLaunch {
+    pub const ALL: [AfterLaunch; 3] = [AfterLaunch::Minimize, AfterLaunch::Close, AfterLaunch::Keep];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            AfterLaunch::Minimize => "Свернуть лаунчер",
+            AfterLaunch::Close => "Закрыть лаунчер",
+            AfterLaunch::Keep => "Оставить открытым",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            AfterLaunch::Minimize => "Лаунчер свернётся в панель задач и вернётся, когда игра завершится.",
+            AfterLaunch::Close => "Лаунчер закроется сразу после успешного старта MiStrike.",
+            AfterLaunch::Keep => "Лаунчер останется открытым и будет показывать статус игры.",
+        }
+    }
+}
+
+/// Rebindable keyboard shortcuts. Values are egui key names ("Enter", "F1",
+/// "1", "A", "Escape", ...). The Help page lets the user rebind each action.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hotkeys {
+    pub launch: String,
+    pub home: String,
+    pub settings: String,
+    pub help: String,
+    pub help_alt: String,
+    pub back: String,
+}
+
+impl Default for Hotkeys {
+    fn default() -> Self {
+        Self {
+            launch: "Enter".to_owned(),
+            home: "1".to_owned(),
+            settings: "2".to_owned(),
+            help: "3".to_owned(),
+            help_alt: "F1".to_owned(),
+            back: "Escape".to_owned(),
+        }
+    }
+}
+
+pub const HOTKEY_ACTIONS: usize = 6;
+
+impl Hotkeys {
+    /// Short descriptions shown in the "Горячие клавиши" card.
+    pub const LABELS: [&'static str; HOTKEY_ACTIONS] = [
+        "Запустить игру",
+        "Главная",
+        "Настройки",
+        "Помощь",
+        "Помощь (доп.)",
+        "Назад на главную",
+    ];
+
+    pub fn get(&self, index: usize) -> &str {
+        match index {
+            0 => &self.launch,
+            1 => &self.home,
+            2 => &self.settings,
+            3 => &self.help,
+            4 => &self.help_alt,
+            _ => &self.back,
+        }
+    }
+
+    pub fn set(&mut self, index: usize, key: &str) {
+        match index {
+            0 => self.launch = key.to_owned(),
+            1 => self.home = key.to_owned(),
+            2 => self.settings = key.to_owned(),
+            3 => self.help = key.to_owned(),
+            4 => self.help_alt = key.to_owned(),
+            _ => self.back = key.to_owned(),
+        }
+    }
+
+    /// Assigns `id` to the action; if another action already uses that key, the
+    /// two bindings are swapped.
+    pub fn rebind(&mut self, action: usize, id: &str) {
+        let old = self.get(action).to_owned();
+        for i in 0..HOTKEY_ACTIONS {
+            if i != action && self.get(i) == id {
+                self.set(i, &old);
+            }
+        }
+        self.set(action, id);
+    }
+}
+
+/// Display label for a stored hotkey id ("Escape" → "Esc", "Space" → "Пробел", ...).
+pub fn hotkey_label(id: &str) -> String {
+    match id {
+        "Escape" => "Esc".to_owned(),
+        "Space" => "Пробел".to_owned(),
+        "Backspace" => "Backspace".to_owned(),
+        "ArrowUp" => "↑".to_owned(),
+        "ArrowDown" => "↓".to_owned(),
+        "ArrowLeft" => "←".to_owned(),
+        "ArrowRight" => "→".to_owned(),
+        "Delete" => "Del".to_owned(),
+        "Insert" => "Ins".to_owned(),
+        "PageUp" => "PgUp".to_owned(),
+        "PageDown" => "PgDn".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+/// Converts a stored key id into an egui key.
+pub fn key_from_id(id: &str) -> Option<eframe::egui::Key> {
+    eframe::egui::Key::from_name(id.trim())
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub game_path: String,
+    pub launch_args: String,
+    pub after_launch: AfterLaunch,
+    /// User-rebindable keyboard shortcuts.
+    pub hotkeys: Hotkeys,
+    /// Discord Rich Presence integration.
+    pub discord_rpc: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            game_path: DEFAULT_GAME_PATH.to_owned(),
+            launch_args: String::new(),
+            after_launch: AfterLaunch::Minimize,
+            hotkeys: Hotkeys::default(),
+            discord_rpc: true,
+        }
+    }
+}
+
+impl Settings {
+    /// Load settings from disk. Missing or damaged files fall back to defaults.
+    pub fn load(path: &Path) -> Self {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Settings>(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let json = serde_json::to_string_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, json)?;
+        fs::rename(&tmp, path).or_else(|_| {
+            let _ = fs::remove_file(&tmp);
+            self.save_direct(path)
+        })
+    }
+
+    fn save_direct(&self, path: &Path) -> std::io::Result<()> {
+        let json = serde_json::to_string_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+        fs::write(path, json)
+    }
+}
+
+/// Directory where the launcher keeps its settings.
+pub fn settings_dir() -> PathBuf {
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        PathBuf::from(appdata).join(SETTINGS_DIR_NAME)
+    } else {
+        current_exe_dir().join("launcher-data")
+    }
+}
+
+pub fn settings_file() -> PathBuf {
+    settings_dir().join("settings.json")
+}
+
+pub fn current_exe_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Strip surrounding whitespace and wrapping quotes from a user-provided path.
+pub fn clean_path(input: &str) -> String {
+    let trimmed = input.trim();
+    let unquoted = if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+    {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        trimmed
+    };
+    unquoted.trim().to_owned()
+}
+
+#[derive(Clone, Debug)]
+pub struct GameFile {
+    pub size_bytes: u64,
+    pub modified: Option<DateTime<Local>>,
+}
+
+#[derive(Clone, Debug)]
+pub enum PathCheck {
+    Valid(GameFile),
+    Empty,
+    Missing,
+    NotFile,
+    NotExe,
+    NoAccess,
+}
+
+impl PathCheck {
+    pub fn check(path: &str) -> Self {
+        let clean = clean_path(path);
+        if clean.is_empty() {
+            return PathCheck::Empty;
+        }
+        let p = Path::new(&clean);
+        let meta = match fs::metadata(p) {
+            Ok(m) => m,
+            Err(e) => {
+                return match e.kind() {
+                    std::io::ErrorKind::PermissionDenied => PathCheck::NoAccess,
+                    _ => PathCheck::Missing,
+                };
+            }
+        };
+        if !meta.is_file() {
+            return PathCheck::NotFile;
+        }
+        let is_exe = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("exe"))
+            .unwrap_or(false);
+        if !is_exe {
+            return PathCheck::NotExe;
+        }
+        let modified = meta
+            .modified()
+            .ok()
+            .map(|t: SystemTime| DateTime::<Local>::from(t));
+        PathCheck::Valid(GameFile {
+            size_bytes: meta.len(),
+            modified,
+        })
+    }
+
+    pub fn is_valid(&self) -> bool {
+        matches!(self, PathCheck::Valid(_))
+    }
+
+    pub fn file(&self) -> Option<&GameFile> {
+        match self {
+            PathCheck::Valid(f) => Some(f),
+            _ => None,
+        }
+    }
+
+    pub fn help_text(&self) -> &'static str {
+        match self {
+            PathCheck::Valid(_) => "",
+            PathCheck::Empty => "Укажите полный путь к файлу MiStrike.exe.",
+            PathCheck::Missing => "Файл не найден. Укажите путь к MiStrike.exe или нажмите «Найти».",
+            PathCheck::NotFile => "Указанный путь ведёт к папке, а не к исполняемому файлу.",
+            PathCheck::NotExe => "Выберите исполняемый файл с расширением .exe.",
+            PathCheck::NoAccess => "Нет доступа к файлу. Проверьте права или выберите другой путь.",
+        }
+    }
+
+    pub fn is_error(&self) -> bool {
+        !self.is_valid()
+    }
+}
+
+/// Split a command-line string into arguments, respecting single and double quotes.
+pub fn split_args(input: &str) -> Result<Vec<String>, String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut has_token = false;
+
+    for ch in input.chars() {
+        match quote {
+            Some(q) => {
+                if ch == q {
+                    quote = None;
+                } else {
+                    current.push(ch);
+                }
+            }
+            None => match ch {
+                '"' | '\'' => {
+                    quote = Some(ch);
+                    has_token = true;
+                }
+                c if c.is_whitespace() => {
+                    if has_token {
+                        args.push(std::mem::take(&mut current));
+                        has_token = false;
+                    }
+                }
+                c => {
+                    current.push(c);
+                    has_token = true;
+                }
+            },
+        }
+    }
+
+    if quote.is_some() {
+        return Err("Незакрытая кавычка в параметрах запуска".to_owned());
+    }
+    if has_token {
+        args.push(current);
+    }
+    Ok(args)
+}
+
+pub fn format_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let b = bytes as f64;
+    let ru = |s: String| s.replace('.', ",");
+    if b < KB {
+        format!("{bytes} Б")
+    } else if b < MB {
+        let kb = b / KB;
+        if kb < 10.0 {
+            format!("{} КБ", ru(format!("{kb:.1}")))
+        } else {
+            format!("{kb:.0} КБ")
+        }
+    } else if b < GB {
+        let mb = b / MB;
+        if mb < 100.0 {
+            format!("{} МБ", ru(format!("{mb:.1}")))
+        } else {
+            format!("{mb:.0} МБ")
+        }
+    } else {
+        format!("{} ГБ", ru(format!("{:.2}", b / GB)))
+    }
+}
+
+pub fn format_duration(total_secs: u64) -> String {
+    let h = total_secs / 3600;
+    let m = (total_secs % 3600) / 60;
+    let s = total_secs % 60;
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
+
+pub fn file_display_name(path: &str) -> String {
+    let clean = clean_path(path);
+    Path::new(&clean)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .map(|s| s.to_owned())
+        .unwrap_or_else(|| "MiStrike.exe".to_owned())
+}
+
+pub fn file_parent_display(path: &str) -> String {
+    let clean = clean_path(path);
+    Path::new(&clean)
+        .parent()
+        .map(|p| p.display().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Путь не указан".to_owned())
+}
+
+/// Try to find MiStrike.exe near the launcher and in typical build locations.
+pub fn auto_find_game(include_default: bool) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if include_default {
+        candidates.push(PathBuf::from(DEFAULT_GAME_PATH));
+    }
+
+    let exe_dir = current_exe_dir();
+    for anc in exe_dir.ancestors().take(5) {
+        candidates.push(anc.join("MiStrike.exe"));
+        candidates.push(anc.join("MiStrikeRelease").join("MiStrike.exe"));
+        candidates.push(
+            anc.join("MiStrikeBuild")
+                .join("MiStrikeRelease")
+                .join("MiStrike.exe"),
+        );
+    }
+
+    for letter in b'D'..=b'Z' {
+        let root = format!("{}:\\", letter as char);
+        candidates.push(PathBuf::from(&root).join(r"MiStrikeBuild\MiStrikeRelease\MiStrike.exe"));
+        candidates.push(PathBuf::from(&root).join(r"MiStrikeRelease\MiStrike.exe"));
+        candidates.push(PathBuf::from(&root).join(r"MiStrike\MiStrike.exe"));
+        candidates.push(PathBuf::from(&root).join(r"Games\MiStrikeRelease\MiStrike.exe"));
+        candidates.push(PathBuf::from(&root).join(r"Games\MiStrike\MiStrike.exe"));
+        candidates.push(
+            PathBuf::from(&root)
+                .join("Program Files")
+                .join("MiStrike")
+                .join("MiStrike.exe"),
+        );
+    }
+
+    let mut seen: Vec<PathBuf> = Vec::new();
+    for c in candidates {
+        if seen.iter().any(|s| s == &c) {
+            continue;
+        }
+        seen.push(c.clone());
+        if c.is_file() {
+            return Some(c);
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
+// Discord Application ID helpers
+// ---------------------------------------------------------------------------
+
+/// A Discord snowflake Application ID is a 17–21 digit number.
+pub fn valid_discord_app_id(id: &str) -> bool {
+    let t = id.trim();
+    (15..=21).contains(&t.len()) && t.chars().all(|c| c.is_ascii_digit())
+}
+
+/// The Discord Application ID embedded into the launcher.
+/// A valid `THE_BUTCHER_DISCORD_APP_ID` environment variable can override it for development.
+pub fn discord_app_id() -> String {
+    if let Ok(env_id) = std::env::var("THE_BUTCHER_DISCORD_APP_ID") {
+        let trimmed = env_id.trim();
+        if valid_discord_app_id(trimmed) {
+            return trimmed.to_owned();
+        }
+    }
+    DEFAULT_DISCORD_APP_ID.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hotkeys_rebind_swaps_conflicts() {
+        let mut hk = Hotkeys::default();
+        // Rebinding "Главная" (1) to "Enter" swaps with "Запустить игру".
+        hk.rebind(1, "Enter");
+        assert_eq!(hk.home, "Enter");
+        assert_eq!(hk.launch, "1");
+        // Rebinding to a free key ("H") just assigns it.
+        hk.rebind(2, "H");
+        assert_eq!(hk.settings, "H");
+        assert_eq!(hk.home, "Enter");
+        // Every default key id must resolve to an egui key.
+        let d = Hotkeys::default();
+        for i in 0..HOTKEY_ACTIONS {
+            assert!(key_from_id(d.get(i)).is_some(), "bad default {}", d.get(i));
+        }
+        assert!(key_from_id("H").is_some());
+        assert_eq!(hotkey_label("Escape"), "Esc");
+        assert_eq!(hotkey_label("Space"), "Пробел");
+    }
+
+    #[test]
+    fn settings_without_hotkeys_use_defaults() {
+        let json = r#"{"game_path":"X","launch_args":"","after_launch":"Keep","discord_rpc":false}"#;
+        let s: Settings = serde_json::from_str(json).unwrap();
+        assert_eq!(s.hotkeys.launch, "Enter");
+        assert_eq!(s.hotkeys.back, "Escape");
+        let round: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(round.hotkeys.home, "1");
+    }
+}

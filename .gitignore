@@ -1,0 +1,6 @@
+/target/
+/shots/
+*.log
+*.pdb
+*.tmp
+.DS_Store

@@ -1,0 +1,400 @@
+//! Winter slate chrome: floating library sidebar, page header with winter controls and toast.
+
+use crate::app::*;
+use crate::fx::{clamp01, ease_in_out_cubic, ease_out_back, ease_out_cubic};
+use crate::icons::{self, Icon};
+use crate::settings::{self, APP_VERSION};
+use crate::theme::*;
+use eframe::egui::{
+    self, Align2, Color32, CursorIcon, Pos2, Rect, Sense, Ui, ViewportCommand, vec2,
+};
+
+// ---------------------------------------------------------------------------
+// Page header (title + window buttons)
+// ---------------------------------------------------------------------------
+
+pub fn page_header(_app: &mut LauncherApp, ui: &mut Ui, rect: Rect, title: &str) {
+    let ctx = ui.ctx().clone();
+    let p = ui.painter().clone();
+
+    paint_text(
+        &p,
+        Pos2::new(rect.left() + 1.0, rect.top() + 20.0),
+        Align2::LEFT_TOP,
+        title,
+        bold(30.0),
+        INK,
+        -0.5,
+        f32::INFINITY,
+        None,
+    );
+
+    let cy = rect.top() + 41.0;
+
+    // ---- Window buttons (plain icons on the background, no tile) ----------
+    let close_rect = Rect::from_min_size(Pos2::new(rect.right() - 32.0, cy - 16.0), vec2(32.0, 32.0));
+    let min_rect = Rect::from_min_size(Pos2::new(rect.right() - 70.0, cy - 16.0), vec2(32.0, 32.0));
+    let close_id = ui.id().with("win_close");
+    let close_resp = ui.interact(close_rect, close_id, Sense::click());
+    let close_h = ctx.animate_bool_with_time(close_id.with("h"), close_resp.hovered(), 0.14);
+    if close_h > 0.004 {
+        p.rect_filled(close_rect, cr(9.0), Color32::from_rgba_unmultiplied(0, 0, 0, (close_h * 76.0).round() as u8));
+    }
+    icons::draw_icon(
+        &p,
+        Icon::Close,
+        close_rect.center(),
+        19.0,
+        mix(Color32::from_rgb(202, 212, 224), Color32::from_rgb(255, 130, 130), close_h),
+    );
+    if close_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+
+    let min_id = ui.id().with("win_min");
+    let min_resp = ui.interact(min_rect, min_id, Sense::click());
+    let min_h = ctx.animate_bool_with_time(min_id.with("h"), min_resp.hovered(), 0.14);
+    if min_h > 0.004 {
+        p.rect_filled(min_rect, cr(9.0), Color32::from_rgba_unmultiplied(0, 0, 0, (min_h * 76.0).round() as u8));
+    }
+    icons::draw_icon(
+        &p,
+        Icon::Minimize,
+        min_rect.center(),
+        16.0,
+        mix(Color32::from_rgb(202, 212, 224), WHITE, min_h),
+    );
+    if min_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+    }
+
+}
+
+// ---------------------------------------------------------------------------
+// Sidebar
+// ---------------------------------------------------------------------------
+
+pub fn sidebar(app: &mut LauncherApp, ui: &mut Ui, _full: Rect) {
+    let ctx = ui.ctx().clone();
+    let p = ui.painter().clone();
+    let side = sidebar_rect();
+
+    if app.page == Page::Home {
+        // Matte-glass panel: strong Gaussian blur of the artwork behind it with the
+        // dark plum tint baked into the asset (one rounded shape, clean edges).
+        p.image(
+            app.sidebar_glass_tex.id(),
+            side,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        // Settings / Help: black-and-white theme — a near-black matte glass
+        // panel over the acrylic-blurred backdrop.
+        p.rect_filled(side, cr(24.0), Color32::from_rgba_unmultiplied(10, 11, 15, 228));
+    }
+
+    // ---- Brand ------------------------------------------------------------
+    let tile = Rect::from_min_size(Pos2::new(side.left() + 16.0, side.top() + 16.0), vec2(36.0, 36.0));
+    icons::brand_tile(&p, tile, 10.0, 0.0, app.time, true);
+    paint_text(
+        &p,
+        Pos2::new(tile.right() + 10.0, tile.top() + 12.0),
+        Align2::LEFT_CENTER,
+        "TheButcherLauncher",
+        bold(15.0),
+        INK,
+        -0.2,
+        f32::INFINITY,
+        None,
+    );
+    paint_text(
+        &p,
+        Pos2::new(tile.right() + 11.0, tile.top() + 28.0),
+        Align2::LEFT_CENTER,
+        &format!("v{APP_VERSION}"),
+        medium(10.5),
+        MUTED,
+        0.2,
+        f32::INFINITY,
+        None,
+    );
+
+    // ---- Navigation -------------------------------------------------------
+    // Only Home (MiStrike) uses the raspberry accent #BD1252; Settings and Help
+    // stay strictly black-and-white: white active pill with dark content.
+    let home_accent = app.page == Page::Home;
+    let active_fill = if home_accent { GAME_ACCENT } else { WHITE };
+    let active_ink = if home_accent { WHITE } else { Color32::from_rgb(13, 22, 33) };
+    let pill = Rect::from_min_size(Pos2::new(NAV_X, app.nav_y), vec2(NAV_W, NAV_H));
+    let av_sum = (app.nav_active[0] + app.nav_active[1] + app.nav_active[2]).clamp(0.0, 1.0);
+    if av_sum > 0.01 {
+        p.rect_filled(pill, cr(11.0), active_fill);
+    }
+
+    for (i, page) in Page::ALL.iter().enumerate() {
+        let rect = nav_item_rect(i);
+        let resp = ui.interact(rect, ui.id().with(("nav_item", i)), Sense::click());
+        let active = app.nav_active[i];
+        let hover = app.nav_hover[i];
+        // Translucent dark highlight when the cursor hovers a menu item.
+        if hover > 0.004 {
+            p.rect_filled(rect, cr(11.0), Color32::from_rgba_unmultiplied(0, 0, 0, (hover * 78.0).round() as u8));
+        }
+        let icon_color = mix(mix(MUTED, INK, hover * 0.6), active_ink, active);
+        icons::draw_icon(&p, page.icon(), Pos2::new(rect.left() + 24.0, rect.center().y), 17.0, icon_color);
+        let text_color = mix(
+            mix(Color32::from_rgb(166, 180, 197), WHITE, hover * 0.65),
+            active_ink,
+            active,
+        );
+        paint_text(
+            &p,
+            Pos2::new(rect.left() + 44.0, rect.center().y + 0.5),
+            Align2::LEFT_CENTER,
+            page.title(),
+            medium(14.2),
+            text_color,
+            0.1,
+            f32::INFINITY,
+            None,
+        );
+        let clicked_pos = resp.interact_pointer_pos();
+        if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            app.navigate_to(*page, &ctx, clicked_pos);
+        }
+    }
+
+}
+
+// ---------------------------------------------------------------------------
+// Toast
+// ---------------------------------------------------------------------------
+
+pub fn paint_toast(p: &egui::Painter, main: Rect, toast: &Toast, age: f32, _time: f32) {
+    let in_t = clamp01(age / 0.30);
+    let slide_in = (1.0 - ease_out_back(in_t)) * 34.0;
+    let out_t = clamp01((age - TOAST_LIFE) / 0.35);
+    let fade_out = ease_in_out_cubic(out_t);
+    let alpha = clamp01(age / 0.12) * (1.0 - fade_out);
+    if alpha <= 0.005 {
+        return;
+    }
+    let color = toast.kind.color();
+    let font = medium(13.2);
+    let text = ellipsize_end(p, &toast.text, font.clone(), 560.0);
+    let tw = text_width(p, &text, font.clone(), 0.05);
+    let w = (tw + 74.0).max(272.0);
+    let h = 46.0;
+    let y = main.top() + 18.0 - slide_in - fade_out * 16.0;
+    let rect = Rect::from_min_size(Pos2::new(main.center().x - w * 0.5, y), vec2(w, h));
+
+    p.rect_filled(rect, cr(13.0), with_alpha_f(Color32::from_rgb(15, 22, 31), alpha));
+    let bar = Rect::from_min_size(Pos2::new(rect.left() + 1.0, rect.top() + 11.0), vec2(3.0, h - 22.0));
+    p.rect_filled(bar, cr(2.0), with_alpha_f(color, alpha));
+
+    let icon_c = Pos2::new(rect.left() + 28.0, rect.center().y);
+    p.circle_filled(icon_c, 12.5, with_alpha_f(mix(Color32::from_rgb(15, 22, 31), color, 0.25), alpha));
+    icons::draw_icon(p, toast.kind.icon(), icon_c, 13.0, with_alpha_f(mix(color, WHITE, 0.45), alpha));
+
+    paint_text(
+        p,
+        Pos2::new(rect.left() + 50.0, rect.center().y - 1.0),
+        Align2::LEFT_CENTER,
+        &text,
+        font,
+        with_alpha_f(INK, alpha),
+        0.05,
+        f32::INFINITY,
+        None,
+    );
+
+    let remain = (1.0 - clamp01(age / TOAST_LIFE)).max(0.0);
+    if remain > 0.001 {
+        let line = Rect::from_min_size(
+            Pos2::new(rect.left() + 14.0, rect.bottom() - 3.0),
+            vec2((w - 28.0) * remain, 2.0),
+        );
+        p.rect_filled(line, cr(1.0), with_alpha_f(color, alpha * 0.82));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Game menu popup ("..." button on Home)
+// ---------------------------------------------------------------------------
+
+pub fn game_menu(app: &mut LauncherApp, ui: &mut Ui, full: Rect) {
+    let t = app.game_menu_t.clamp(0.0, 1.0);
+    if t <= 0.002 {
+        return;
+    }
+    let open = app.game_menu_open;
+    let eased = ease_out_cubic(t);
+    let ctx = ui.ctx().clone();
+
+    let mut menu_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(full)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    menu_ui.multiply_opacity(eased);
+    let p = menu_ui.painter().clone();
+    let pointer = ctx.input(|i| i.pointer.interact_pos());
+
+    // Dim backdrop that also blocks the page underneath while the menu is open.
+    let block = menu_ui.interact(full, menu_ui.id().with("game_menu_block"), Sense::click());
+    p.rect_filled(
+        full,
+        cr(22.0),
+        Color32::from_rgba_unmultiplied(8, 6, 11, (96.0 * eased).round() as u8),
+    );
+
+    let anchor_x = hero_primary_button_rect().right() + 32.0;
+    let base_y = hero_primary_button_rect().bottom() + 8.0;
+    let slide = (1.0 - eased) * 10.0;
+    let menu_w = 318.0;
+    let item_h = 38.0;
+    let pad = 12.0;
+    let panel_h = 214.0;
+
+    let panel = if app.game_menu_confirm {
+        let panel = Rect::from_min_size(Pos2::new(anchor_x - menu_w * 0.5, base_y + slide), vec2(menu_w, panel_h));
+        // Matte-glass backdrop: blurred artwork behind the menu (same backdrop
+        // blur as the sidebar on Settings/Help) + near-black tint, baked into the asset.
+        p.image(
+            app.menu_glass_tex.id(),
+            panel,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        paint_text(
+            &p,
+            Pos2::new(panel.left() + 16.0, panel.top() + 16.0),
+            Align2::LEFT_TOP,
+            "Удалить игру?",
+            semibold(15.0),
+            INK,
+            0.0,
+            f32::INFINITY,
+            None,
+        );
+        let clean = settings::clean_path(&app.settings.game_path);
+        let path_text = ellipsize_middle(&p, &clean, text(11.0), menu_w - 32.0);
+        paint_text(
+            &p,
+            Pos2::new(panel.left() + 16.0, panel.top() + 42.0),
+            Align2::LEFT_TOP,
+            &path_text,
+            text(11.0),
+            Color32::from_rgb(170, 174, 184),
+            0.02,
+            f32::INFINITY,
+            None,
+        );
+        paint_text(
+            &p,
+            Pos2::new(panel.left() + 16.0, panel.top() + 60.0),
+            Align2::LEFT_TOP,
+            "Файлы игры будут удалены без возможности отмены.",
+            text(11.2),
+            Color32::from_rgb(236, 132, 140),
+            0.02,
+            menu_w - 32.0,
+            Some(15.0),
+        );
+        let rows = [("gm_delete_yes", "Удалить", true), ("gm_delete_no", "Отмена", false)];
+        let mut y = panel.bottom() - pad - item_h * rows.len() as f32;
+        for (idx, (id, label, danger)) in rows.into_iter().enumerate() {
+            let r = Rect::from_min_size(Pos2::new(panel.left() + 6.0, y), vec2(menu_w - 12.0, item_h));
+            let (clicked, _hovered) = menu_item(&mut menu_ui, &p, r, id, label, danger, open, &ctx);
+            if clicked && open {
+                app.activate_game_menu_item(idx, &ctx);
+                break;
+            }
+            y += item_h;
+        }
+        panel
+    } else {
+        let items = [
+            ("gm_settings", "Настройки игры"),
+            ("gm_delete", "Удалить игру"),
+            ("gm_shortcut", "Добавить ярлык на рабочий стол"),
+            ("gm_updates", "Проверить наличие обновлений"),
+            ("gm_restore", "Восстановить"),
+        ];
+        let panel = Rect::from_min_size(Pos2::new(anchor_x - menu_w * 0.5, base_y + slide), vec2(menu_w, panel_h));
+        // Matte-glass backdrop: blurred artwork behind the menu + near-black tint.
+        p.image(
+            app.menu_glass_tex.id(),
+            panel,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        let mut y = panel.top() + pad;
+        for (idx, (id, label)) in items.into_iter().enumerate() {
+            let r = Rect::from_min_size(Pos2::new(panel.left() + 6.0, y), vec2(menu_w - 12.0, item_h));
+            let (clicked, _hovered) = menu_item(&mut menu_ui, &p, r, id, label, false, open, &ctx);
+            if clicked && open {
+                app.activate_game_menu_item(idx, &ctx);
+                break;
+            }
+            y += item_h;
+        }
+        panel
+    };
+
+    if open && block.clicked() {
+        if let Some(pos) = pointer {
+            if !panel.contains(pos) {
+                app.close_game_menu();
+            }
+        }
+    }
+    ctx.request_repaint();
+}
+
+#[allow(clippy::too_many_arguments)]
+fn menu_item(
+    ui: &mut Ui,
+    p: &egui::Painter,
+    rect: Rect,
+    id_salt: &str,
+    label: &str,
+    danger: bool,
+    enabled: bool,
+    ctx: &egui::Context,
+) -> (bool, bool) {
+    let id = ui.id().with(("gm_item", id_salt));
+    let resp = ui.interact(rect, id, Sense::click());
+    let hovered = enabled && resp.hovered();
+    let hov = ctx.animate_bool_with_time(id.with("h"), hovered, 0.12);
+    if hov > 0.004 {
+        p.rect_filled(
+            rect,
+            cr(8.0),
+            Color32::from_rgba_unmultiplied(0, 0, 0, (hov * 96.0).round() as u8),
+        );
+    }
+    let color = if danger {
+        mix(Color32::from_rgb(255, 150, 150), Color32::from_rgb(255, 186, 186), hov)
+    } else {
+        mix(Color32::from_rgb(202, 206, 216), WHITE, hov)
+    };
+    paint_text(
+        p,
+        Pos2::new(rect.left() + 12.0, rect.center().y - 0.5),
+        Align2::LEFT_CENTER,
+        label,
+        medium(13.6),
+        color,
+        0.05,
+        f32::INFINITY,
+        None,
+    );
+    let clicked = if enabled {
+        resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
+    } else {
+        false
+    };
+    (clicked, hovered)
+}
