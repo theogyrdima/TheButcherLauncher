@@ -8,8 +8,6 @@
 <a href="https://github.com/theogyrdima/TheButcherLauncher/releases"><img src="./assets/badges/status.svg" alt="Статус: активен"></a>
 <a href="https://github.com/theogyrdima/TheButcherLauncher/stargazers"><img src="./assets/badges/stars.svg" alt="Поставить звезду на GitHub"></a>
 
-<p><strong>✨ С Новым 2027 годом! Пусть впереди будет больше игр и релизов! ✨</strong></p>
-
 <p>❄️ 🎁 🎄 ⭐ 🎄 🎁 ❄️</p>
 
 </div>
