@@ -328,5 +328,8 @@ fn link_button(ui: &mut Ui, rect: Rect, id_salt: &str, label: &str) -> egui::Res
         rect.center().y - g.size().y * 0.5 - 0.5,
     );
     p.galley(pos, g, dark);
+    if resp.clicked() {
+        crate::audio::play_click();
+    }
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }

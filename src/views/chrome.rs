@@ -65,6 +65,7 @@ pub fn page_header(_app: &mut LauncherApp, ui: &mut Ui, rect: Rect, title: &str)
         mix(Color32::from_rgb(202, 212, 224), WHITE, min_h),
     );
     if min_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        crate::audio::play_click();
         ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
     }
 
@@ -161,6 +162,7 @@ pub fn sidebar(app: &mut LauncherApp, ui: &mut Ui, _full: Rect) {
         );
         let clicked_pos = resp.interact_pointer_pos();
         if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            crate::audio::play_click();
             app.navigate_to(*page, &ctx, clicked_pos);
         }
     }
@@ -396,5 +398,8 @@ fn menu_item(
     } else {
         false
     };
+    if clicked {
+        crate::audio::play_click();
+    }
     (clicked, hovered)
 }

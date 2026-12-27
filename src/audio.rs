@@ -1,0 +1,41 @@
+//! Launcher UI sounds. The button click is the MiStrike in-game UI click
+//! (`Click.ogg` from the game's Shooter/Audio resources), prepared as WAV and
+//! played through the Windows multimedia API.
+
+#[cfg(target_os = "windows")]
+mod imp {
+    use core::ffi::c_void;
+
+    #[link(name = "winmm")]
+    extern "system" {
+        fn PlaySoundW(sound: *const u16, module: *mut c_void, flags: u32) -> i32;
+    }
+
+    const SND_MEMORY: u32 = 0x0004;
+    const SND_NODEFAULT: u32 = 0x0002;
+    const SND_SYNC: u32 = 0x0000;
+
+    static CLICK_WAV: &[u8] = include_bytes!("../assets/sounds/click.wav");
+
+    pub fn play_click() {
+        // Playing from memory is synchronous in winmm, so play on a short-lived
+        // thread to keep the UI responsive. A new click interrupts the previous one.
+        std::thread::spawn(|| unsafe {
+            PlaySoundW(
+                CLICK_WAV.as_ptr() as *const u16,
+                core::ptr::null_mut(),
+                SND_MEMORY | SND_NODEFAULT | SND_SYNC,
+            );
+        });
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod imp {
+    pub fn play_click() {}
+}
+
+/// Plays the game's UI click sound (non-blocking).
+pub fn play_click() {
+    imp::play_click();
+}

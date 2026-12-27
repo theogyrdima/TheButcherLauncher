@@ -209,6 +209,7 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
         icons::draw_icon(&p, icon, Pos2::new(cx + 7.0, br.center().y), 14.0, WHITE);
         p.galley(Pos2::new(cx + 21.0, br.center().y - galley.size().y * 0.5 - 0.5), galley, WHITE);
         if btn_resp.clicked() {
+            crate::audio::play_click();
             let pos = btn_resp.interact_pointer_pos();
             app.start_game(&ctx, pos);
         }
@@ -278,6 +279,7 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
     }
     icons::draw_icon(&p, Icon::More, more_rect.center(), 17.0, DARK);
     if more_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        crate::audio::play_click();
         app.open_game_menu();
     }
 

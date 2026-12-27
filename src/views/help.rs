@@ -162,6 +162,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
             None,
         );
         if cap_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            crate::audio::play_click();
             app.capture_hotkey = if capturing { None } else { Some(i) };
         }
         paint_text(

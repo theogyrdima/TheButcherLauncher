@@ -2,6 +2,7 @@
 
 mod acrylic;
 mod app;
+mod audio;
 mod discord;
 mod fx;
 mod game_backup;
