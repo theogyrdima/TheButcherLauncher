@@ -113,9 +113,6 @@ impl<'a> Button<'a> {
             galley,
             text_color,
         );
-        if resp.clicked() {
-            crate::audio::play_click();
-        }
         resp.on_hover_cursor(CursorIcon::PointingHand)
     }
 }
@@ -224,9 +221,6 @@ pub fn option_tile(
         rect.width() - 52.0,
         Some(14.8),
     );
-    if resp.clicked() {
-        crate::audio::play_click();
-    }
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -254,8 +248,5 @@ pub fn switch(ui: &mut Ui, rect: Rect, id_salt: &str, on: bool) -> Response {
     let knob_col = mix(Color32::from_rgb(248, 249, 251), Color32::from_rgb(13, 22, 33), on_t);
     p.circle_filled(kc, knob_r, knob_col);
 
-    if resp.clicked() {
-        crate::audio::play_click();
-    }
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }

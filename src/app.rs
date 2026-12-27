@@ -301,6 +301,7 @@ pub struct LauncherApp {
     pub time_offset: f32,
     pub dt: f32,
     pub flash: f32,
+    pub launch_flash: f32,
     pub pointer: Option<Pos2>,
     pub pointer_smooth: Vec2,
     pub hero_parallax: Vec2,
@@ -435,6 +436,7 @@ impl LauncherApp {
             time_offset: opts.time_offset,
             dt: 0.016,
             flash: 0.0,
+            launch_flash: 0.0,
             pointer: None,
             pointer_smooth: Vec2::ZERO,
             hero_parallax: Vec2::ZERO,
@@ -514,6 +516,10 @@ impl LauncherApp {
                 speed_bps: 8.4 * 1024.0 * 1024.0,
             });
         }
+        if std::env::var_os("THE_BUTCHER_FX_PREVIEW").is_some() {
+            let c = hero_primary_button_rect().center();
+            app.spawn_launch_effect(c);
+        }
         app.kick_backup();
         app
     }
@@ -586,6 +592,24 @@ impl LauncherApp {
     // Launching the game
     // -----------------------------------------------------------------------
 
+    /// Powerful fireworks burst for the "Запустить" button: four shockwave rings,
+    /// 204 coloured sparks and a brief pink flash over the backdrop.
+    fn spawn_launch_effect(&mut self, pos: Pos2) {
+        let seed1 = self.next_seed();
+        let seed2 = self.next_seed();
+        let seed3 = self.next_seed();
+        let seed4 = self.next_seed();
+        fx::spawn_ripple(&mut self.ripples, pos, WHITE, 160.0, 0.36, 4.4);
+        fx::spawn_ripple(&mut self.ripples, pos, GAME_ACCENT_SOFT, 250.0, 0.50, 3.8);
+        fx::spawn_ripple(&mut self.ripples, pos, GOLD_BRIGHT, 370.0, 0.70, 3.2);
+        fx::spawn_ripple(&mut self.ripples, pos, GAME_ACCENT, 520.0, 0.92, 2.8);
+        fx::spawn_burst(&mut self.sparks, pos, GAME_ACCENT_SOFT, 72, 1100.0, seed1);
+        fx::spawn_burst(&mut self.sparks, pos, GOLD_BRIGHT, 54, 880.0, seed2);
+        fx::spawn_burst(&mut self.sparks, pos, WHITE, 42, 1320.0, seed3);
+        fx::spawn_burst(&mut self.sparks, pos, GAME_ACCENT, 36, 720.0, seed4);
+        self.launch_flash = 1.0;
+    }
+
     pub fn start_game(&mut self, ctx: &Context, click_pos: Option<Pos2>) {
         if self.launch_state() != UiLaunchState::Idle || self.download.is_some() {
             return;
@@ -651,15 +675,9 @@ impl LauncherApp {
                 self.flash = 1.0;
                 self.game_start_ts = Some(now_unix());
 
-                // The launch burst plays only when the "Запустить" button itself is clicked.
+                // Powerful launch burst: plays only when the "Запустить" button is clicked.
                 if click_pos.is_some() {
-                    let seed1 = self.next_seed();
-                    let seed2 = self.next_seed();
-                    let second_color = GOLD_BRIGHT;
-                    fx::spawn_ripple(&mut self.ripples, pos, WHITE, 180.0, 0.58, 3.2);
-                    fx::spawn_ripple(&mut self.ripples, pos, GAME_ACCENT_SOFT, 280.0, 0.74, 3.0);
-                    fx::spawn_burst(&mut self.sparks, pos, GAME_ACCENT_SOFT, 30, 640.0, seed1);
-                    fx::spawn_burst(&mut self.sparks, pos, second_color, 16, 460.0, seed2);
+                    self.spawn_launch_effect(pos);
                 }
             }
             Err(e) => {
@@ -1421,6 +1439,7 @@ $s.Save()
         self.hero_parallax += (target - self.hero_parallax) * kp;
 
         self.flash *= (-self.dt * 2.0).exp();
+        self.launch_flash *= (-self.dt * 7.0).exp();
 
         if self.page_anim < 1.0 {
             self.page_anim = (self.page_anim + self.dt / PAGE_ANIM_SECS).min(1.0);
@@ -1662,6 +1681,17 @@ impl eframe::App for LauncherApp {
                         full,
                         Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                         Color32::from_white_alpha(a),
+                    );
+                }
+
+                // Launch flash: a brief pink-white pulse over the backdrop, painted
+                // under the UI so the sidebar, button and text stay crisp.
+                if self.launch_flash > 0.004 {
+                    let a = self.launch_flash.clamp(0.0, 1.0);
+                    p.rect_filled(
+                        full,
+                        cr(22.0),
+                        Color32::from_rgba_unmultiplied(255, 224, 238, (a * 70.0).round() as u8),
                     );
                 }
 

@@ -318,7 +318,7 @@ pub fn paint_effects(p: &Painter, sparks: &[Spark], ripples: &[Ripple]) {
         let e = ease_out_quint(t);
         let radius = r.max_radius * e + 2.0;
         let alpha = (1.0 - t).powf(1.7);
-        p.circle_filled(r.pos, radius, with_alpha_f(r.color, alpha * 0.06));
+        p.circle_filled(r.pos, radius, with_alpha_f(r.color, alpha * 0.035));
         p.circle_stroke(
             r.pos,
             radius,

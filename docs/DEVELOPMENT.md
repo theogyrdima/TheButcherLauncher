@@ -64,9 +64,9 @@
 
 Скачивание идёт в фоне (`curl.exe`), распаковка — через `tar.exe` (или PowerShell `Expand-Archive`), установленная версия хранится в `%APPDATA%\TheButcherLauncher\installed_game.json`; после установки автоматически пересоздаётся резервная копия для «Восстановить».
 
-## Звуки кнопок
+## Звук кнопки «Запустить»
 
-Звук клика взят из самой игры MiStrike: `Assets/HorrorGame/Resources/Shooter/Audio/Click.ogg` (тот самый `ShooterAudio.PlayClick()`, который звучит при нажатии кнопок в игре). Исходник лежит в `assets/sounds/click.ogg`, скрипт `py scripts\prepare_sounds.py` (нужен `pip install soundfile numpy`) обрезает тишину в конце, нормализует громкость и сохраняет `assets/sounds/click.wav`. Лаунчер проигрывает его через `winmm.dll` (`PlaySound`, `src/audio.rs`) при нажатии кнопок, пунктов меню, переключателей, плиток и клавиш горячих клавиш.
+Единственный звук в лаунчере звучит при нажатии «Запустить» (и только когда кнопка запускает игру, а не скачивает её): это стартовый звук самой игры MiStrike — `Assets/HorrorGame/Resources/Shooter/Audio/Startup Logo.ogg` из заставки `ShooterStartupLogo` («The Butcher Studios» перед меню игры). Исходник лежит в `assets/sounds/launch.ogg`, скрипт `py scripts\prepare_sounds.py` (нужен `pip install soundfile numpy`) обрезает неслышимый хвост до 4,6 с, добавляет короткий фейд-ин и плавный фейд-аут, нормализует пик до 0.80 и сохраняет `assets/sounds/launch.wav` (16-бит PCM, стерео, 44.1 кГц). Лаунчер проигрывает его через `winmm.dll` (`PlaySound`, `src/audio.rs`) в отдельном потоке. Одновременно на «Запустить» срабатывает эффект запуска: четыре ударные волны, 174 искры четырёх цветов, розовая вспышка вокруг кнопки и короткая засветка экрана.
 
 ## Discord Rich Presence
 
@@ -131,7 +131,7 @@ src/
   settings.rs  тАФ ╨╜╨░╤Б╤В╤А╨╛╨╣╨║╨╕, ╨┐╤А╨╛╨▓╨╡╤А╨║╨░ ╨┐╤Г╤В╨╕, ╨░╤А╨│╤Г╨╝╨╡╨╜╤В╤Л, ╨░╨▓╤В╨╛╨┐╨╛╨╕╤Б╨║
   discord.rs   тАФ Discord IPC ╨║╨╗╨╕╨╡╨╜╤В (named pipe, ╨┐╨╡╤А╨╡╨┐╨╛╨┤╨║╨╗╤О╤З╨╡╨╜╨╕╨╡, SET_ACTIVITY)
   acrylic.rs   тАФ ╨░╨║╤А╨╕╨╗╨╛╨▓╨╛╨╡ ╤А╨░╨╖╨╝╤Л╤В╨╕╨╡ ╤Д╨╛╨╜╨░ ╨╖╨░ ╨╛╨║╨╜╨╛╨╝ + ╤Б╨║╤А╤Г╨│╨╗╤С╨╜╨╜╨░╤П ╨╛╨║╨╛╨╜╨╜╨░╤П ╨╛╨▒╨╗╨░╤Б╤В╤М (Windows 10/11)
-  audio.rs     — звук клика кнопок из игры (winmm PlaySound, assets/sounds/click.wav)
+  audio.rs     — звук кнопки «Запустить» из игры (winmm PlaySound, assets/sounds/launch.wav)
   game_backup.rs тАФ ╤Д╨╛╨╜╨╛╨▓╨░╤П ╤А╨╡╨╖╨╡╤А╨▓╨╜╨░╤П ╨║╨╛╨┐╨╕╤П ╤Д╨░╨╣╨╗╨╛╨▓ ╨╕╨│╤А╤Л ╨╕ ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╨╡ ╨┐╨╛ ╨╝╨░╨╜╨╕╤Д╨╡╤Б╤В╤Г
   snow.rs      тАФ ╤Б╨╜╨╡╨│ ╨╜╨░ ╨┐╨░╨╜╨╡╨╗╤П╤Е: ╨╜╨░╨╝╨╡╤В╨░╨╜╨╕╨╡, ╨▓╨╛╨╗╨╜╨╕╤Б╤В╤Л╨╡ ╤И╨░╨┐╨║╨╕, ╤Б╨╝╨╡╤В╨░╨╜╨╕╨╡ ╨║╤Г╤А╤Б╨╛╤А╨╛╨╝
   theme.rs     тАФ ╨╖╨╕╨╝╨╜╤П╤П ╨┐╨░╨╗╨╕╤В╤А╨░, ╨░╨║╤Ж╨╡╨╜╤В╤Л #BD1252 / ╨▒╨╡╨╗╤Л╨╣, ╤И╤А╨╕╤Д╤В╤Л SF Pro
@@ -139,7 +139,7 @@ src/
   icons.rs     тАФ ╨░╤В╨╗╨░╤Б SVG-╨╕╨║╨╛╨╜╨╛╨║ ╨╕ ╤Д╨╕╤А╨╝╨╡╨╜╨╜╤Л╨╣ ╨╖╨╜╨░╨║
   widgets.rs   тАФ ╨║╨╜╨╛╨┐╨║╨╕, ╨┐╨╛╨╗╤П ╨▓╨▓╨╛╨┤╨░, ╨║╨░╤А╤В╨╛╤З╨║╨╕-╨╛╨┐╤Ж╨╕╨╕, ╨┐╨╡╤А╨╡╨║╨╗╤О╤З╨░╤В╨╡╨╗╨╕, ╨║╨╗╨░╨▓╨╕╤И╨╕
   views/       тАФ chrome (╤Б╨░╨╣╨┤╨▒╨░╤А/╤И╨░╨┐╨║╨░/╤В╨╛╤Б╤В╤Л), home, settings, help
-assets/        тАФ mistrike_art.jpg, window_bg.png, sidebar_glass.png, menu_glass.png, sounds/click.ogg+wav, icons.png + icons/*.svg, ╤И╤А╨╕╤Д╤В╤Л SF, ╨╕╨║╨╛╨╜╨║╨░ ╨┐╤А╨╕╨╗╨╛╨╢╨╡╨╜╨╕╤П
+assets/        тАФ mistrike_art.jpg, window_bg.png, sidebar_glass.png, menu_glass.png, sounds/launch.ogg+wav, icons.png + icons/*.svg, ╤И╤А╨╕╤Д╤В╤Л SF, ╨╕╨║╨╛╨╜╨║╨░ ╨┐╤А╨╕╨╗╨╛╨╢╨╡╨╜╨╕╤П
 examples/      тАФ patch_resources.rs (╨╕╨║╨╛╨╜╨║╨░, ╨╝╨░╨╜╨╕╤Д╨╡╤Б╤В, ╨▓╨╡╤А╤Б╨╕╤П exe)
 scripts/       тАФ prepare_hero.py, prepare_sounds.py, build_icon_atlas.py, make_icon_svg.py, build_icon.ps1
 docs/screenshots тАФ ╤Б╨║╤А╨╕╨╜╤И╨╛╤В╤Л ╨╕╨╜╤В╨╡╤А╤Д╨╡╨╣╤Б╨░
@@ -156,4 +156,4 @@ docs/screenshots тАФ ╤Б╨║╤А╨╕╨╜╤И╨╛╤В╤Л ╨╕
 | --- |
 | ![╨Ч╨░╨┐╤Г╤Й╨╡╨╜╨╜╨░╤П ╨╕╨│╤А╨░](docs/screenshots/running.png) |
 
-py scripts\prepare_sounds.py     # click.wav из assets\sounds\click.ogg (soundfile, numpy)
+py scripts\prepare_sounds.py     # launch.wav из assets\sounds\launch.ogg (soundfile, numpy)

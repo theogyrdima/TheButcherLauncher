@@ -1,6 +1,8 @@
-//! Launcher UI sounds. The button click is the MiStrike in-game UI click
-//! (`Click.ogg` from the game's Shooter/Audio resources), prepared as WAV and
-//! played through the Windows multimedia API.
+//! Launcher UI sound. The only sound in the launcher is the powerful launch
+//! sound of the "Запустить" button: the MiStrike startup-splash sound
+//! (`Startup Logo.ogg` from the game's Shooter/Audio resources, played by
+//! ShooterStartupLogo), prepared as WAV and played through the Windows
+//! multimedia API.
 
 #[cfg(target_os = "windows")]
 mod imp {
@@ -15,14 +17,14 @@ mod imp {
     const SND_NODEFAULT: u32 = 0x0002;
     const SND_SYNC: u32 = 0x0000;
 
-    static CLICK_WAV: &[u8] = include_bytes!("../assets/sounds/click.wav");
+    static LAUNCH_WAV: &[u8] = include_bytes!("../assets/sounds/launch.wav");
 
-    pub fn play_click() {
+    pub fn play_launch() {
         // Playing from memory is synchronous in winmm, so play on a short-lived
-        // thread to keep the UI responsive. A new click interrupts the previous one.
+        // thread to keep the UI responsive. A new launch interrupts the previous one.
         std::thread::spawn(|| unsafe {
             PlaySoundW(
-                CLICK_WAV.as_ptr() as *const u16,
+                LAUNCH_WAV.as_ptr() as *const u16,
                 core::ptr::null_mut(),
                 SND_MEMORY | SND_NODEFAULT | SND_SYNC,
             );
@@ -32,10 +34,10 @@ mod imp {
 
 #[cfg(not(target_os = "windows"))]
 mod imp {
-    pub fn play_click() {}
+    pub fn play_launch() {}
 }
 
-/// Plays the game's UI click sound (non-blocking).
-pub fn play_click() {
-    imp::play_click();
+/// Plays the game's startup-splash sound as the «Запустить» button sound (non-blocking).
+pub fn play_launch() {
+    imp::play_launch();
 }
