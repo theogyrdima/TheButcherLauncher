@@ -79,7 +79,9 @@ fn load_manifest(path: &Path) -> Option<Manifest> {
 }
 
 /// Creates (or repairs) the backup copy of `game_dir` on a background thread.
-pub fn ensure_backup_async(game_dir: PathBuf) -> Receiver<Result<(), String>> {
+/// `force` rebuilds the backup even if an older one for the same folder exists
+/// (used after the game was updated to a new version).
+pub fn ensure_backup_async(game_dir: PathBuf, force: bool) -> Receiver<Result<(), String>> {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let result = (|| -> Result<(), String> {
@@ -88,7 +90,7 @@ pub fn ensure_backup_async(game_dir: PathBuf) -> Receiver<Result<(), String>> {
             let manifest_path = root.join("manifest.json");
 
             // Existing backup for the same game folder with all stored files present?
-            if let Some(m) = load_manifest(&manifest_path) {
+            if let Some(m) = load_manifest(&manifest_path).filter(|_| !force) {
                 if Path::new(&m.game_dir) == game_dir && !m.files.is_empty() {
                     let all_present = m.files.iter().all(|e| files_dir.join(&e.path).is_file());
                     if all_present {
@@ -215,11 +217,11 @@ mod tests {
         fs::write(game.join("data/b.dat"), b"BRAVO-BRAVO").unwrap();
         std::env::set_var("THE_BUTCHER_BACKUP_DIR", &backup);
 
-        ensure_backup_async(game.clone()).recv().unwrap().unwrap();
+        ensure_backup_async(game.clone(), false).recv().unwrap().unwrap();
         assert!(backup.join("manifest.json").is_file());
 
         // Second run with an intact folder is a quick no-op.
-        ensure_backup_async(game.clone()).recv().unwrap().unwrap();
+        ensure_backup_async(game.clone(), false).recv().unwrap().unwrap();
 
         // Modify content (same size as well), delete a file.
         fs::write(game.join("a.txt"), b"BRAVO").unwrap();

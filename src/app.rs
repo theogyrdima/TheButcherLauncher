@@ -2,6 +2,7 @@
 
 use crate::discord::{DiscordRpc, DiscordState, Presence};
 use crate::game_backup;
+use crate::game_update;
 use crate::fx::{self, ease_out_cubic, Ripple, Spark};
 use crate::icons::Icon;
 use crate::settings::{self, AfterLaunch, PathCheck, Settings};
@@ -232,6 +233,26 @@ impl Default for LaunchOptions {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DownloadPhase {
+    Downloading,
+    Extracting,
+}
+
+pub struct DownloadTask {
+    pub manifest: game_update::GameManifest,
+    pub phase: DownloadPhase,
+    pub temp_path: PathBuf,
+    pub game_dir: PathBuf,
+    pub received: u64,
+    pub total: u64,
+    pub rx_download: Option<Receiver<Result<PathBuf, String>>>,
+    pub rx_extract: Option<Receiver<Result<(), String>>>,
+    pub last_bytes: u64,
+    pub last_time: Instant,
+    pub speed_bps: f32,
+}
+
 pub struct LauncherApp {
     // Navigation
     pub page: Page,
@@ -307,6 +328,12 @@ pub struct LauncherApp {
     pub backup_rx: Option<Receiver<Result<(), String>>>,
     pub restore_rx: Option<Receiver<Result<game_backup::RestoreReport, String>>>,
     pub shortcut_rx: Option<Receiver<Result<(), String>>>,
+    pub backup_force: bool,
+
+    // Automatic game download / update (Google Drive via update.json)
+    pub update_check_rx: Option<Receiver<Result<game_update::GameManifest, String>>>,
+    pub pending_download: bool,
+    pub download: Option<DownloadTask>,
 }
 
 impl LauncherApp {
@@ -428,6 +455,10 @@ impl LauncherApp {
             backup_rx: None,
             restore_rx: None,
             shortcut_rx: None,
+            backup_force: false,
+            update_check_rx: None,
+            pending_download: false,
+            download: None,
 
             screenshot: opts.screenshot.map(|path| ScreenshotJob {
                 path,
@@ -462,6 +493,26 @@ impl LauncherApp {
         if std::env::var_os("THE_BUTCHER_MENU_PREVIEW").is_some() {
             app.game_menu_open = true;
             app.game_menu_t = 1.0;
+        }
+        if std::env::var_os("THE_BUTCHER_DL_PREVIEW").is_some() {
+            app.download = Some(DownloadTask {
+                manifest: game_update::GameManifest {
+                    version: "1.0.1".to_owned(),
+                    gdrive_file_id: "preview".to_owned(),
+                    size: 780_000_000,
+                    ..Default::default()
+                },
+                phase: DownloadPhase::Downloading,
+                temp_path: PathBuf::new(),
+                game_dir: PathBuf::new(),
+                received: 352_000_000,
+                total: 780_000_000,
+                rx_download: None,
+                rx_extract: None,
+                last_bytes: 0,
+                last_time: Instant::now(),
+                speed_bps: 8.4 * 1024.0 * 1024.0,
+            });
         }
         app.kick_backup();
         app
@@ -536,14 +587,15 @@ impl LauncherApp {
     // -----------------------------------------------------------------------
 
     pub fn start_game(&mut self, ctx: &Context, click_pos: Option<Pos2>) {
-        if self.launch_state() != UiLaunchState::Idle {
+        if self.launch_state() != UiLaunchState::Idle || self.download.is_some() {
             return;
         }
         if self.screenshot.is_some() {
             return;
         }
         if !self.check.is_valid() {
-            self.pick_game_file(ctx);
+            // No game installed yet: "Скачать игру" fetches the manifest and installs it.
+            self.request_update_check(ctx, true);
             return;
         }
 
@@ -887,6 +939,7 @@ impl LauncherApp {
         match dir_opt {
             Some(dir) if dir.is_dir() => match std::fs::remove_dir_all(&dir) {
                 Ok(()) => {
+                    game_update::clear_installed();
                     self.check = PathCheck::check(&self.settings.game_path);
                     self.toast(ToastKind::Success, "Игра удалена".to_owned());
                 }
@@ -966,12 +1019,214 @@ $s.Save()
     }
 
     pub fn check_updates(&mut self, ctx: &Context) {
+        self.request_update_check(ctx, false);
+    }
+
+    fn game_install_dir(&self) -> PathBuf {
+        let clean = settings::clean_path(&self.settings.game_path);
+        let p = Path::new(&clean);
+        match p.parent().filter(|d| !d.as_os_str().is_empty()) {
+            Some(d) => d.to_path_buf(),
+            None => Path::new(settings::DEFAULT_GAME_PATH)
+                .parent()
+                .map(|d| d.to_path_buf())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Checks update.json (GitHub) and, if `auto_download` is set or a newer
+    /// version is available, starts downloading the game archive.
+    pub fn request_update_check(&mut self, ctx: &Context, auto_download: bool) {
         self.close_game_menu();
-        self.toast(
-            ToastKind::Info,
-            "Обновлений не найдено · установлена последняя версия".to_owned(),
-        );
+        if self.screenshot.is_some() {
+            return;
+        }
+        if self.download.is_some() {
+            self.toast(ToastKind::Info, "Загрузка уже идёт…".to_owned());
+            ctx.request_repaint();
+            return;
+        }
+        if self.update_check_rx.is_some() {
+            self.pending_download |= auto_download;
+            self.toast(ToastKind::Info, "Проверка обновлений уже идёт…".to_owned());
+            ctx.request_repaint();
+            return;
+        }
+        self.pending_download = auto_download;
+        if self.settings.game_path.trim().is_empty() {
+            self.settings.game_path = settings::DEFAULT_GAME_PATH.to_owned();
+            self.on_settings_changed();
+        }
+        self.update_check_rx = Some(game_update::fetch_manifest_async());
+        self.toast(ToastKind::Info, "Проверка обновлений…".to_owned());
         ctx.request_repaint();
+    }
+
+    fn handle_manifest(&mut self, manifest: game_update::GameManifest, ctx: &Context) {
+        let auto = self.pending_download;
+        self.pending_download = false;
+        let valid = self.check.is_valid();
+        let local = game_update::installed_version();
+        let remote = manifest.clean_version();
+        let up_to_date = valid
+            && !local.is_empty()
+            && game_update::compare_versions(&remote, &local) != std::cmp::Ordering::Greater;
+        if !auto && up_to_date {
+            self.toast(
+                ToastKind::Success,
+                format!("Установлена последняя версия · {local}"),
+            );
+            return;
+        }
+        if !manifest.has_source() {
+            self.toast(
+                ToastKind::Error,
+                "В update.json не указана ссылка на файл игры (gdrive_file_id или url)".to_owned(),
+            );
+            return;
+        }
+        self.start_download(manifest, ctx);
+    }
+
+    fn start_download(&mut self, manifest: game_update::GameManifest, ctx: &Context) {
+        let game_dir = self.game_install_dir();
+        let temp_dir = settings::settings_dir().join("cache");
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let temp_path = temp_dir.join(format!("dl-{}", manifest.file_name()));
+        let _ = std::fs::remove_file(&temp_path);
+        let total = manifest.size;
+        let version = manifest.clean_version();
+        let rx = game_update::download_async(manifest.clone(), temp_path.clone());
+        self.download = Some(DownloadTask {
+            manifest,
+            phase: DownloadPhase::Downloading,
+            temp_path,
+            game_dir,
+            received: 0,
+            total,
+            rx_download: Some(rx),
+            rx_extract: None,
+            last_bytes: 0,
+            last_time: Instant::now(),
+            speed_bps: 0.0,
+        });
+        self.toast(ToastKind::Info, format!("Загрузка MiStrike {version}…"));
+        ctx.request_repaint();
+    }
+
+    fn poll_download(&mut self, ctx: &Context) {
+        if let Some(rx) = self.update_check_rx.take() {
+            match rx.try_recv() {
+                Ok(Ok(m)) => self.handle_manifest(m, ctx),
+                Ok(Err(e)) => {
+                    self.pending_download = false;
+                    self.toast(ToastKind::Error, format!("Обновления: {e}"));
+                }
+                Err(mpsc::TryRecvError::Empty) => self.update_check_rx = Some(rx),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.pending_download = false;
+                    self.toast(ToastKind::Error, "Не удалось проверить обновления".to_owned());
+                }
+            }
+        }
+        if self.download.is_none() {
+            return;
+        }
+        let mut start_extract: Option<(PathBuf, PathBuf)> = None;
+        let mut fail: Option<String> = None;
+        let mut finished = false;
+        {
+            let Some(dl) = self.download.as_mut() else { return; };
+            if dl.rx_download.is_none() && dl.rx_extract.is_none() {
+                return;
+            }
+            match dl.phase {
+                DownloadPhase::Downloading => {
+                    let n = std::fs::metadata(&dl.temp_path).map(|m| m.len()).unwrap_or(0);
+                    dl.received = n;
+                    let now = Instant::now();
+                    let dt = now.duration_since(dl.last_time).as_secs_f32();
+                    if dt >= 0.25 {
+                        let inst = (n.saturating_sub(dl.last_bytes)) as f32 / dt;
+                        dl.speed_bps = if dl.speed_bps <= 0.0 {
+                            inst
+                        } else {
+                            dl.speed_bps * 0.65 + inst * 0.35
+                        };
+                        dl.last_bytes = n;
+                        dl.last_time = now;
+                    }
+                    if let Some(rx) = &dl.rx_download {
+                        match rx.try_recv() {
+                            Ok(Ok(path)) => start_extract = Some((path, dl.game_dir.clone())),
+                            Ok(Err(e)) => fail = Some(e),
+                            Err(mpsc::TryRecvError::Empty) => {}
+                            Err(mpsc::TryRecvError::Disconnected) => {
+                                fail = Some("загрузка прервана".to_owned())
+                            }
+                        }
+                    }
+                }
+                DownloadPhase::Extracting => {
+                    if let Some(rx) = &dl.rx_extract {
+                        match rx.try_recv() {
+                            Ok(Ok(())) => finished = true,
+                            Ok(Err(e)) => fail = Some(e),
+                            Err(mpsc::TryRecvError::Empty) => {}
+                            Err(mpsc::TryRecvError::Disconnected) => {
+                                fail = Some("распаковка прервана".to_owned())
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((archive, game_dir)) = start_extract {
+            let rx = game_update::extract_async(archive, game_dir);
+            if let Some(dl) = self.download.as_mut() {
+                dl.phase = DownloadPhase::Extracting;
+                dl.rx_download = None;
+                dl.rx_extract = Some(rx);
+                if dl.total == 0 {
+                    dl.total = dl.received;
+                }
+            }
+            ctx.request_repaint();
+        }
+        if let Some(err) = fail {
+            if let Some(dl) = self.download.take() {
+                let _ = std::fs::remove_file(&dl.temp_path);
+            }
+            self.toast(ToastKind::Error, format!("Загрузка игры: {err}"));
+            ctx.request_repaint();
+        } else if finished {
+            if let Some(dl) = self.download.take() {
+                let version = dl.manifest.clean_version();
+                let _ = std::fs::remove_file(&dl.temp_path);
+                let clean = settings::clean_path(&self.settings.game_path);
+                if !Path::new(&clean).is_file() {
+                    let candidate = dl.game_dir.join("MiStrike.exe");
+                    if candidate.is_file() {
+                        self.settings.game_path = candidate.display().to_string();
+                    }
+                }
+                let _ = game_update::save_installed(&game_update::InstalledGame {
+                    version: version.clone(),
+                });
+                self.settings_dirty = true;
+                self.settings_changed_at = Some(Instant::now());
+                self.check = PathCheck::check(&self.settings.game_path);
+                // Rebuild the restore backup for the newly installed version.
+                self.backup_force = true;
+                self.backup_for = None;
+                self.kick_backup();
+                self.flash = 0.6;
+                self.toast(ToastKind::Success, format!("MiStrike {version} установлена"));
+            }
+            ctx.request_repaint();
+        } else {
+            ctx.request_repaint();
+        }
     }
 
     pub fn start_restore(&mut self, ctx: &Context) {
@@ -1011,8 +1266,10 @@ $s.Save()
         if self.backup_for.as_deref() == Some(key.as_str()) {
             return;
         }
+        let force = self.backup_force;
+        self.backup_force = false;
         self.backup_for = Some(key);
-        self.backup_rx = Some(game_backup::ensure_backup_async(dir));
+        self.backup_rx = Some(game_backup::ensure_backup_async(dir, force));
     }
 
     fn poll_maintenance(&mut self) {
@@ -1354,6 +1611,7 @@ impl eframe::App for LauncherApp {
         self.handle_hotkeys(ctx);
         self.sync_discord();
         self.poll_maintenance();
+        self.poll_download(ctx);
 
         let full = Rect::from_min_size(Pos2::ZERO, vec2(WIN_W, WIN_H));
         let main = main_area();

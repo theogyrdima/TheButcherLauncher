@@ -44,6 +44,7 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
     let p = ui.painter().clone();
     let state = app.launch_state();
     let valid = app.check.is_valid();
+    let downloading = app.download.is_some();
 
     let x = hero.left() + HERO_PAD_X;
     let top = hero.top();
@@ -57,7 +58,7 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
             if valid {
                 ("Продолжить игру", GAME_ACCENT)
             } else {
-                ("Требуется настройка", Color32::from_rgb(148, 38, 54))
+                ("Игра не установлена", Color32::from_rgb(148, 38, 54))
             }
         }
     };
@@ -123,8 +124,8 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
                 )
             } else {
                 (
-                    "Файл игры не найден по указанному пути.\nВыберите MiStrike.exe, чтобы начать.".to_owned(),
-                    "Путь к игре не настроен".to_owned(),
+                    "Локальная сборка не найдена.\nСкачайте игру кнопкой ниже или укажите путь в настройках.".to_owned(),
+                    "Игра не установлена".to_owned(),
                 )
             }
         }
@@ -156,7 +157,7 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
     let btn = hero_primary_button_rect();
     let btn = Rect::from_min_size(Pos2::new(x, top + HERO_CTA_Y), btn.size());
     let btn_id = ui.id().with("hero_primary_btn");
-    let active = state == UiLaunchState::Idle;
+    let active = state == UiLaunchState::Idle && !downloading;
     let btn_resp = ui.interact(btn, btn_id, if active { Sense::click() } else { Sense::hover() });
     let hover_t = ctx.animate_bool_with_time(btn_id.with("hov"), active && btn_resp.hovered(), 0.16);
     let press_t = ctx.animate_bool_with_time(btn_id.with("down"), active && btn_resp.is_pointer_button_down_on(), 0.08);
@@ -164,12 +165,44 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
 
     // The launch button carries the MiStrike accent (#BD1252) with white content.
     // Hovering darkens any button with a translucent dark overlay.
-    if active {
+    if downloading {
+        let r = btn;
+        p.rect_filled(r, cr(22.0), GAME_ACCENT);
+        icons::spinner(
+            &p,
+            Pos2::new(r.left() + 32.0, r.center().y),
+            7.0,
+            2.2,
+            app.time * 360.0,
+            WHITE,
+        );
+        let label = if app
+            .download
+            .as_ref()
+            .map(|d| d.phase == DownloadPhase::Extracting)
+            .unwrap_or(false)
+        {
+            "Установка…"
+        } else {
+            "Загрузка…"
+        };
+        paint_text(
+            &p,
+            Pos2::new(r.left() + 48.0, r.center().y - 0.5),
+            Align2::LEFT_CENTER,
+            label,
+            semibold(14.6),
+            WHITE,
+            0.1,
+            f32::INFINITY,
+            None,
+        );
+    } else if active {
         p.rect_filled(br, cr(22.0), GAME_ACCENT);
         if hover_t > 0.004 {
             p.rect_filled(br, cr(22.0), Color32::from_rgba_unmultiplied(0, 0, 0, (hover_t * 40.0).round() as u8));
         }
-        let (label, icon) = if valid { ("Запустить", Icon::Play) } else { ("Выбрать файл", Icon::Folder) };
+        let (label, icon) = if valid { ("Запустить", Icon::Play) } else { ("Скачать игру", Icon::Refresh) };
         let galley = layout(&p, label, semibold(14.6), WHITE, 0.1, f32::INFINITY, None);
         let content_w = 14.0 + 7.0 + galley.size().x;
         let cx = br.center().x - content_w * 0.5;
@@ -246,6 +279,128 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
     icons::draw_icon(&p, Icon::More, more_rect.center(), 17.0, DARK);
     if more_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
         app.open_game_menu();
+    }
+
+    // Download / update progress panel (Google Drive or direct URL).
+    if let Some(dl) = &app.download {
+        let panel = Rect::from_min_size(
+            Pos2::new(x, top + HERO_CTA_Y + 64.0),
+            vec2(392.0, 84.0),
+        );
+        p.rect_filled(panel, cr(14.0), Color32::from_rgba_unmultiplied(22, 14, 21, 214));
+        let ver = dl.manifest.clean_version();
+        let (title, right): (String, String) = match dl.phase {
+            DownloadPhase::Downloading => {
+                let pct = if dl.total > 0 {
+                    format!(
+                        "{}%",
+                        ((dl.received.min(dl.total) as f64 / dl.total as f64) * 100.0).round() as u32
+                    )
+                } else {
+                    String::new()
+                };
+                (format!("Загрузка MiStrike {ver}"), pct)
+            }
+            DownloadPhase::Extracting => (format!("Установка MiStrike {ver}"), "Распаковка…".to_owned()),
+        };
+        paint_text(
+            &p,
+            Pos2::new(panel.left() + 16.0, panel.top() + 17.0),
+            Align2::LEFT_CENTER,
+            &title,
+            semibold(13.2),
+            WHITE,
+            0.05,
+            f32::INFINITY,
+            None,
+        );
+        if !right.is_empty() {
+            paint_text(
+                &p,
+                Pos2::new(panel.right() - 16.0, panel.top() + 17.0),
+                Align2::RIGHT_CENTER,
+                &right,
+                medium(12.0),
+                Color32::from_rgb(232, 222, 230),
+                0.05,
+                f32::INFINITY,
+                None,
+            );
+        }
+        let bar = Rect::from_min_size(
+            Pos2::new(panel.left() + 16.0, panel.top() + 34.0),
+            vec2(panel.width() - 32.0, 8.0),
+        );
+        p.rect_filled(bar, cr(4.0), Color32::from_rgba_unmultiplied(255, 255, 255, 34));
+        if dl.phase == DownloadPhase::Downloading && dl.total == 0 {
+            // Unknown size: animated sliding segment.
+            let t = (app.time * 0.9) % 1.0;
+            let w = bar.width() * 0.30;
+            let left = bar.left() + (bar.width() + w) * t - w;
+            let seg = Rect::from_min_max(
+                Pos2::new(left.max(bar.left()), bar.top()),
+                Pos2::new((left + w).min(bar.right()), bar.bottom()),
+            );
+            if seg.width() > 1.0 {
+                p.rect_filled(seg, cr(4.0), WHITE);
+            }
+        } else {
+            let frac = if dl.phase == DownloadPhase::Extracting {
+                1.0
+            } else {
+                (dl.received as f32 / dl.total.max(1) as f32).clamp(0.0, 1.0)
+            };
+            if frac > 0.001 {
+                let fill = Rect::from_min_size(bar.min, vec2((bar.width() * frac).max(8.0), bar.height()));
+                p.rect_filled(fill, cr(4.0), WHITE);
+            }
+        }
+        let info = match dl.phase {
+            DownloadPhase::Downloading => {
+                let got = dl.received as f32 / (1024.0 * 1024.0);
+                let mut s = if dl.total > 0 {
+                    format!(
+                        "{:.1} / {:.1} МБ",
+                        got,
+                        dl.total as f32 / (1024.0 * 1024.0)
+                    )
+                } else {
+                    format!("{:.1} МБ", got)
+                };
+                if dl.speed_bps > 1.0 {
+                    s.push_str(&format!(" · {:.1} МБ/с", dl.speed_bps / (1024.0 * 1024.0)));
+                }
+                s
+            }
+            DownloadPhase::Extracting => "Распаковка файлов игры…".to_owned(),
+        };
+        paint_text(
+            &p,
+            Pos2::new(panel.left() + 16.0, panel.top() + 58.0),
+            Align2::LEFT_CENTER,
+            &info,
+            text(11.4),
+            Color32::from_rgb(206, 196, 208),
+            0.04,
+            f32::INFINITY,
+            None,
+        );
+        let src_label = if dl.manifest.gdrive_file_id.trim().is_empty() {
+            "Загрузка"
+        } else {
+            "Google Drive"
+        };
+        paint_text(
+            &p,
+            Pos2::new(panel.right() - 16.0, panel.top() + 58.0),
+            Align2::RIGHT_CENTER,
+            src_label,
+            text(10.6),
+            Color32::from_rgb(160, 150, 166),
+            0.04,
+            f32::INFINITY,
+            None,
+        );
     }
 
     if active {

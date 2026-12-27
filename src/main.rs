@@ -5,6 +5,7 @@ mod app;
 mod discord;
 mod fx;
 mod game_backup;
+mod game_update;
 mod icons;
 mod settings;
 mod snow;
