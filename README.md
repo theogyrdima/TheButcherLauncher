@@ -1,14 +1,22 @@
-# 🎮 The Butcher Launcher
+<div align="center">
 
-> Единый лаунчер для всех игр от **The Butcher Studios**.
+<h1>🎄 The Butcher Launcher 🎮</h1>
 
-![GitHub](https://img.shields.io/badge/GitHub-TheButcherLauncher-blue?logo=github)
-![Status](https://img.shields.io/badge/Status-Active-success)
-![GitHub stars](https://img.shields.io/github/stars/theogyrdima/TheButcherLauncher?style=flat)
+<h3>❄️ Единый лаунчер для всех игр от <strong>The Butcher Studios</strong> ❄️</h3>
+
+<a href="https://github.com/theogyrdima/TheButcherLauncher"><img src="./assets/badges/repository.svg" alt="The Butcher Launcher на GitHub"></a>
+<a href="https://github.com/theogyrdima/TheButcherLauncher/releases"><img src="./assets/badges/status.svg" alt="Статус: активен"></a>
+<a href="https://github.com/theogyrdima/TheButcherLauncher/stargazers"><img src="./assets/badges/stars.svg" alt="Поставить звезду на GitHub"></a>
+
+<p><strong>✨ С Новым 2027 годом! Пусть впереди будет больше игр и релизов! ✨</strong></p>
+
+<p>❄️ 🎁 🎄 ⭐ 🎄 🎁 ❄️</p>
+
+</div>
 
 ---
 
-## ✨ Что это?
+## 🎁 Что это?
 
 **The Butcher Launcher** — центральная точка входа во все мои игры.
 
@@ -24,7 +32,7 @@
 
 ---
 
-## 🕹️ Игры в лаунчере
+## 🎮 Игры в лаунчере
 
 ### MiStrike
 
@@ -93,7 +101,7 @@ cd TheButcherLauncher
 
 ---
 
-## 📋 Статус проекта
+## 🎄 Статус проекта
 
 - ✅ Единый лаунчер для игр
 - ✅ Библиотека доступных проектов
@@ -126,6 +134,8 @@ cd TheButcherLauncher
 ---
 
 <div align="center">
+
+❄️ **С Новым годом и приятной игры!** 🎄
 
 **Создано [theogyrdima](https://github.com/theogyrdima)**
 
