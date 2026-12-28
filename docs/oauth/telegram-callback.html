@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Вход через Telegram — TheButcherLauncher</title>
+  <style>
+    html, body { height: 100%; margin: 0; }
+    body {
+      display: flex; align-items: center; justify-content: center;
+      background: #0c0a10; color: #f2f6fa;
+      font-family: -apple-system, 'Segoe UI', system-ui, sans-serif;
+    }
+    .card {
+      max-width: 480px; margin: 24px; padding: 42px 40px;
+      border-radius: 24px; background: #17131d; text-align: center;
+    }
+    .mark {
+      width: 64px; height: 64px; border-radius: 50%; margin: 0 auto 22px;
+      display: flex; align-items: center; justify-content: center;
+      background: #241c2c; font-size: 28px; font-weight: 700;
+    }
+    h1 { margin: 0 0 12px; font-size: 25px; font-weight: 650; }
+    p { margin: 0 0 22px; font-size: 15px; line-height: 1.55; color: #aeb9c8; word-break: break-word; }
+    a.button {
+      display: inline-block; padding: 13px 24px; border-radius: 999px;
+      background: #fff; color: #0d1621; text-decoration: none;
+      font-weight: 600; font-size: 14px;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="mark" id="mark">…</div>
+    <h1 id="title">Возвращаемся в лаунчер…</h1>
+    <p id="text">Подтвердите переход, чтобы завершить вход через Telegram.</p>
+    <a class="button hidden" id="go" href="#">Открыть TheButcherLauncher</a>
+  </div>
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      var code = params.get('code');
+      var state = params.get('state');
+      var error = params.get('error');
+      var description = params.get('error_description');
+      var title = document.getElementById('title');
+      var text = document.getElementById('text');
+      var mark = document.getElementById('mark');
+      var go = document.getElementById('go');
+
+      if (code && state) {
+        var target = 'http://127.0.0.1:47821/oauth/telegram/callback?code=' +
+          encodeURIComponent(code) + '&state=' + encodeURIComponent(state);
+        go.href = target;
+        go.classList.remove('hidden');
+        text.textContent = 'Подождите секунду — вход завершится автоматически. Если переход не начался, нажмите кнопку ниже.';
+        window.setTimeout(function () { window.location.replace(target); }, 400);
+        return;
+      }
+
+      mark.textContent = '!';
+      title.textContent = 'Не удалось войти';
+      if (error) {
+        text.textContent = error === 'access_denied'
+          ? 'Вход через Telegram отменён. Вернитесь в лаунчер и попробуйте снова.'
+          : 'Telegram отклонил вход: ' + (description || error) + '. Вернитесь в лаунчер и попробуйте снова.';
+      } else {
+        text.textContent = 'В адресе нет данных для входа. Начните вход заново из TheButcherLauncher.';
+      }
+    })();
+  </script>
+</body>
+</html>
