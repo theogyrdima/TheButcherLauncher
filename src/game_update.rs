@@ -240,7 +240,7 @@ impl Sha256 {
         }
     }
 
-    fn finalize(mut self) -> String {
+    fn finalize_raw(mut self) -> [u8; 32] {
         let bit_len = self.len.wrapping_mul(8);
         self.update(&[0x80]);
         if self.buf_len > 56 {
@@ -254,8 +254,26 @@ impl Sha256 {
             self.update(&zeros[..pad]);
         }
         self.update(&bit_len.to_be_bytes());
-        self.h.iter().map(|x| format!("{x:08x}")).collect()
+        let mut out = [0u8; 32];
+        for (i, word) in self.h.iter().enumerate() {
+            out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+        }
+        out
     }
+
+    fn finalize(self) -> String {
+        self.finalize_raw()
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect()
+    }
+}
+
+/// Raw SHA-256 digest (used for PKCE and JWT signature verification).
+pub fn sha256_raw(data: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(data);
+    h.finalize_raw()
 }
 
 #[cfg(test)]
@@ -283,7 +301,7 @@ pub fn sha256_file(path: &Path) -> std::io::Result<String> {
 // Helpers: hidden child processes, HTML form detection for Google Drive
 // ---------------------------------------------------------------------------
 
-fn hidden_command(program: &str) -> Command {
+pub(crate) fn hidden_command(program: &str) -> Command {
     let mut cmd = Command::new(program);
     #[cfg(windows)]
     {
@@ -344,7 +362,7 @@ fn html_unescape(s: &str) -> String {
         .replace("&gt;", ">")
 }
 
-fn url_encode(s: &str) -> String {
+pub(crate) fn url_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {

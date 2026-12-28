@@ -1,5 +1,6 @@
 ﻿#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod account;
 mod acrylic;
 mod app;
 mod audio;
@@ -34,6 +35,7 @@ fn parse_cli() -> LaunchOptions {
                 opts.initial_page = match args[i + 1].to_lowercase().as_str() {
                     "settings" => Page::Settings,
                     "help" => Page::Help,
+                    "account" => Page::Account,
                     _ => Page::Home,
                 };
                 i += 2;

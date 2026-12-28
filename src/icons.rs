@@ -31,13 +31,18 @@ pub enum Icon {
     Gamepad,
     More,
     Discord,
+    Account,
+    LogOut,
+    Google,
+    Telegram,
 }
 
-const ICON_COUNT: usize = 21;
+const ICON_COUNT: usize = 25;
 const CELL_PX: f32 = 64.0;
 
 thread_local! {
     static ATLAS: RefCell<Option<TextureHandle>> = const { RefCell::new(None) };
+    static APP_LOGO: RefCell<Option<TextureHandle>> = const { RefCell::new(None) };
 }
 
 fn icon_index(icon: Icon) -> usize {
@@ -63,6 +68,10 @@ fn icon_index(icon: Icon) -> usize {
         Icon::Gamepad => 18,
         Icon::More => 19,
         Icon::Discord => 20,
+        Icon::Account => 21,
+        Icon::LogOut => 22,
+        Icon::Google => 23,
+        Icon::Telegram => 24,
     }
 }
 
@@ -76,6 +85,17 @@ pub fn init_icons(ctx: &egui::Context) {
     let handle = ctx.load_texture("icon-atlas", color_image, TextureOptions::LINEAR);
     ATLAS.with(|cell| {
         *cell.borrow_mut() = Some(handle);
+    });
+
+    // Application icon (same artwork as the exe / taskbar icon and app icon).
+    let logo = image::load_from_memory(include_bytes!("../assets/icon_256.png"))
+        .expect("embedded application icon must decode")
+        .to_rgba8();
+    let logo_size = [logo.width() as usize, logo.height() as usize];
+    let logo_image = egui::ColorImage::from_rgba_unmultiplied(logo_size, logo.as_raw());
+    let logo_handle = ctx.load_texture("app-icon", logo_image, TextureOptions::LINEAR);
+    APP_LOGO.with(|cell| {
+        *cell.borrow_mut() = Some(logo_handle);
     });
 }
 
@@ -95,18 +115,33 @@ pub fn draw_icon(p: &Painter, icon: Icon, center: Pos2, size: f32, color: Color3
     let _ = CELL_PX;
 }
 
-/// Flat white rounded brand tile with a dark snowflake star — the TheButcherLauncher mark.
+/// The TheButcherLauncher application icon — dark plum glass tile with a
+/// raspberry ribbon and a white snowflake (assets/icon_256.png).
 pub fn brand_tile(p: &Painter, rect: Rect, radius: f32, glow: f32, _time: f32, _holiday: bool) {
-    let radius = radius.clamp(0.0, rect.width() * 0.5);
-    let _ = glow;
-    p.rect_filled(rect, cr(radius), WHITE);
-    draw_icon(
-        p,
-        Icon::Snowflake,
-        rect.center(),
-        rect.width() * 0.68,
-        Color32::from_rgb(15, 23, 33),
-    );
+    let _ = (radius, glow);
+    let mut drawn = false;
+    APP_LOGO.with(|cell| {
+        if let Some(tex) = cell.borrow().as_ref() {
+            p.image(
+                tex.id(),
+                rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+            drawn = true;
+        }
+    });
+    if !drawn {
+        let radius = radius.clamp(0.0, rect.width() * 0.5);
+        p.rect_filled(rect, cr(radius), WHITE);
+        draw_icon(
+            p,
+            Icon::Snowflake,
+            rect.center(),
+            rect.width() * 0.68,
+            Color32::from_rgb(15, 23, 33),
+        );
+    }
 }
 
 /// Rotating spinner arc.

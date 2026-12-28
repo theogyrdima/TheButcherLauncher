@@ -38,6 +38,10 @@ ORDER = [
     "gamepad",
     "more",
     "discord",
+    "user",
+    "log_out",
+    "google",
+    "telegram",
 ]
 
 CHROME_CANDIDATES = [
@@ -56,7 +60,7 @@ def load_svg(name: str) -> str:
         b = raw.index("-->", a) + 3
         raw = raw[:a] + raw[b:]
     raw = raw.replace("currentColor", "#ffffff")
-    if name == "discord":
+    if name in ("discord", "google", "telegram"):
         raw = raw.replace("<svg ", '<svg fill="#ffffff" ', 1)
     if name == "play":
         # filled rounded triangle

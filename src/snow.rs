@@ -97,7 +97,23 @@ pub fn ledges_for(page: Page, tag_pill: Option<Rect>) -> Vec<Ledge> {
             out.push(Ledge {
                 x0: right_x,
                 x1: m.right(),
-                y: top + 268.0 + 14.0,
+                y: top + 276.0 + 14.0,
+                radius: 16.0,
+            });
+        }
+        Page::Account => {
+            // Mirrors the two cards in views/account.rs.
+            let (main, aux) = crate::views::account::card_rects();
+            out.push(Ledge {
+                x0: main.left(),
+                x1: main.right(),
+                y: main.top(),
+                radius: 16.0,
+            });
+            out.push(Ledge {
+                x0: aux.left(),
+                x1: aux.right(),
+                y: aux.top(),
                 radius: 16.0,
             });
         }

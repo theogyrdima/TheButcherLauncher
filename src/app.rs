@@ -1,5 +1,6 @@
 //! TheButcherLauncher — application state, launching, animations, Discord RPC sync.
 
+use crate::account::{self, AccountProfile, OAuthConfig, Provider, SignInEvent, SignInTask};
 use crate::discord::{DiscordRpc, DiscordState, Presence};
 use crate::game_backup;
 use crate::game_update;
@@ -108,16 +109,18 @@ pub enum Page {
     Home,
     Settings,
     Help,
+    Account,
 }
 
 impl Page {
-    pub const ALL: [Page; 3] = [Page::Home, Page::Settings, Page::Help];
+    pub const ALL: [Page; 4] = [Page::Home, Page::Settings, Page::Help, Page::Account];
 
     pub fn index(self) -> usize {
         match self {
             Page::Home => 0,
             Page::Settings => 1,
             Page::Help => 2,
+            Page::Account => 3,
         }
     }
 
@@ -126,6 +129,7 @@ impl Page {
             Page::Home => Icon::Home,
             Page::Settings => Icon::Settings,
             Page::Help => Icon::Help,
+            Page::Account => Icon::Account,
         }
     }
 
@@ -134,6 +138,7 @@ impl Page {
             Page::Home => "Главная",
             Page::Settings => "Настройки",
             Page::Help => "Помощь",
+            Page::Account => "Аккаунт",
         }
     }
 }
@@ -263,8 +268,8 @@ pub struct LauncherApp {
     /// Measured rect of the Home "Продолжить игру" pill (for snow on its edge).
     pub tag_pill_rect: Option<Rect>,
     pub nav_y: f32,
-    pub nav_active: [f32; 3],
-    pub nav_hover: [f32; 3],
+    pub nav_active: [f32; 4],
+    pub nav_hover: [f32; 4],
 
     // Settings & game state
     pub settings: Settings,
@@ -335,6 +340,17 @@ pub struct LauncherApp {
     pub update_check_rx: Option<Receiver<Result<game_update::GameManifest, String>>>,
     pub pending_download: bool,
     pub download: Option<DownloadTask>,
+
+    // Account: saved profile, OAuth client settings and active sign-in flow
+    pub account: Option<AccountProfile>,
+    pub account_config: OAuthConfig,
+    pub account_setup: OAuthConfig,
+    pub account_setup_open: bool,
+    pub account_setup_dirty: bool,
+    pub account_setup_saved: bool,
+    pub account_error: Option<String>,
+    pub sign_in: Option<SignInTask>,
+    pub account_preview: bool,
 }
 
 impl LauncherApp {
@@ -366,8 +382,48 @@ impl LauncherApp {
         let launch_args_error = settings::split_args(&settings.launch_args).err();
 
         let page = opts.initial_page;
-        let mut nav_active = [0.0f32; 3];
+        let mut nav_active = [0.0f32; 4];
         nav_active[page.index()] = 1.0;
+
+        // Account: saved profile + OAuth config. Skipped in screenshot mode so
+        // screenshots are deterministic; THE_BUTCHER_ACCOUNT_PREVIEW previews states.
+        let preview_kind = std::env::var("THE_BUTCHER_ACCOUNT_PREVIEW").unwrap_or_default();
+        let account_preview = !preview_kind.is_empty();
+        let (account, account_config, sign_in) = if shot_mode || account_preview {
+            let mut cfg = OAuthConfig::default();
+            let mut profile = None;
+            let mut task = None;
+            match preview_kind.as_str() {
+                "signed_in_google" => {
+                    cfg = OAuthConfig::preview_ready();
+                    profile = Some(AccountProfile::preview_google());
+                }
+                "signed_in_telegram" => {
+                    cfg = OAuthConfig::preview_ready();
+                    profile = Some(AccountProfile::preview_telegram());
+                }
+                "waiting_google" => {
+                    cfg = OAuthConfig::preview_ready();
+                    task = Some(SignInTask::preview(Provider::Google));
+                }
+                "waiting_telegram" => {
+                    cfg = OAuthConfig::preview_ready();
+                    task = Some(SignInTask::preview(Provider::Telegram));
+                }
+                "ready" => {
+                    cfg = OAuthConfig::preview_ready();
+                }
+                _ => {}
+            }
+            (profile, cfg, task)
+        } else {
+            (account::load_profile(), OAuthConfig::load().normalized(), None)
+        };
+        let mut account_setup = account_config.clone();
+        if account_setup.telegram_redirect_uri.trim().is_empty() {
+            account_setup.telegram_redirect_uri = account::TELEGRAM_CALLBACK_PAGE.to_owned();
+        }
+        let account_setup_open = !account_config.all_ready();
 
         let mut demo_mode = opts.demo;
         if !shot_mode {
@@ -404,7 +460,7 @@ impl LauncherApp {
             tag_pill_rect: None,
             nav_y: nav_y_for(page),
             nav_active,
-            nav_hover: [0.0; 3],
+            nav_hover: [0.0; 4],
 
             settings,
             settings_path,
@@ -461,6 +517,16 @@ impl LauncherApp {
             update_check_rx: None,
             pending_download: false,
             download: None,
+
+            account,
+            account_config,
+            account_setup,
+            account_setup_open,
+            account_setup_dirty: false,
+            account_setup_saved: false,
+            account_error: None,
+            sign_in,
+            account_preview,
 
             screenshot: opts.screenshot.map(|path| ScreenshotJob {
                 path,
@@ -1372,6 +1438,140 @@ $s.Save()
     }
 
     // -----------------------------------------------------------------------
+    // Account sign-in (Google / Telegram)
+    // -----------------------------------------------------------------------
+
+    fn poll_account(&mut self) {
+        let Some(task) = self.sign_in.as_mut() else {
+            return;
+        };
+        let mut finished: Option<Result<AccountProfile, String>> = None;
+        loop {
+            match task.rx.try_recv() {
+                Ok(SignInEvent::Phase(phase)) => task.phase = phase,
+                Ok(SignInEvent::Done(profile)) => {
+                    finished = Some(Ok(profile));
+                    break;
+                }
+                Ok(SignInEvent::Failed(err)) => {
+                    finished = Some(Err(err));
+                    break;
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    finished = Some(Err(
+                        "Сервер входа неожиданно завершил работу. Попробуйте снова.".to_owned(),
+                    ));
+                    break;
+                }
+            }
+        }
+        let Some(result) = finished else {
+            return;
+        };
+        self.sign_in = None;
+        match result {
+            Ok(profile) => {
+                if !self.account_preview {
+                    if let Err(err) = account::save_profile(&profile) {
+                        self.toast(
+                            ToastKind::Error,
+                            format!("Не удалось сохранить профиль: {err}"),
+                        );
+                    }
+                }
+                let provider = profile.provider.title();
+                self.account = Some(profile);
+                self.account_error = None;
+                self.account_setup_saved = false;
+                self.toast(ToastKind::Success, format!("Вы вошли через {provider}"));
+            }
+            Err(err) => {
+                self.account_error = Some(err.clone());
+                self.toast(ToastKind::Error, err);
+            }
+        }
+    }
+
+    pub fn start_account_sign_in(&mut self, provider: Provider, _ctx: &Context) {
+        if self.sign_in.is_some() {
+            return;
+        }
+        self.account_error = None;
+        let cfg = self.account_config.normalized();
+        match account::start_sign_in(provider, &cfg) {
+            Ok(task) => {
+                self.sign_in = Some(task);
+            }
+            Err(err) => {
+                let missing = match provider {
+                    Provider::Google => !cfg.google_ready(),
+                    Provider::Telegram => !cfg.telegram_ready(),
+                };
+                if missing {
+                    self.account_setup_open = true;
+                }
+                self.account_error = Some(err.clone());
+                self.toast(ToastKind::Error, err);
+            }
+        }
+    }
+
+    pub fn cancel_account_sign_in(&mut self) {
+        if let Some(task) = self.sign_in.take() {
+            task.cancel();
+            self.account_error = None;
+            self.toast(ToastKind::Info, "Вход отменён".to_owned());
+        }
+    }
+
+    pub fn reopen_sign_in_browser(&mut self) {
+        let Some(task) = &self.sign_in else {
+            return;
+        };
+        if let Err(err) = account::open_browser(&task.auth_url) {
+            let msg = format!("Не удалось открыть браузер: {err}");
+            self.account_error = Some(msg.clone());
+            self.toast(ToastKind::Error, msg);
+        }
+    }
+
+    pub fn sign_out_account(&mut self) {
+        if !self.account_preview {
+            account::clear_profile();
+        }
+        self.account = None;
+        self.account_error = None;
+        self.account_setup_saved = false;
+        self.toast(ToastKind::Info, "Вы вышли из аккаунта".to_owned());
+    }
+
+    pub fn save_account_setup(&mut self) {
+        let mut entered = self.account_setup.normalized();
+        if entered.telegram_redirect_uri.is_empty() {
+            entered.telegram_redirect_uri = account::TELEGRAM_CALLBACK_PAGE.to_owned();
+        }
+        self.account_setup = entered.clone();
+        if !self.account_preview {
+            if let Err(err) = account::save_config(&entered) {
+                self.toast(
+                    ToastKind::Error,
+                    format!("Не удалось сохранить настройки входа: {err}"),
+                );
+                return;
+            }
+        }
+        self.account_config = entered;
+        self.account_setup_dirty = false;
+        self.account_setup_saved = true;
+        self.account_error = None;
+        self.toast(ToastKind::Success, "Настройки входа сохранены".to_owned());
+        if self.account_config.all_ready() {
+            self.account_setup_open = false;
+        }
+    }
+
+    // -----------------------------------------------------------------------
     // Discord Rich Presence sync
     // -----------------------------------------------------------------------
 
@@ -1399,6 +1599,7 @@ $s.Save()
                     }
                     Page::Settings => "Настройки · настраивает запуск",
                     Page::Help => "Помощь · изучает лаунчер",
+                    Page::Account => "Аккаунт · профиль TheButcher",
                 };
                 (text.to_owned(), self.session_start_ts)
             }
@@ -1448,7 +1649,7 @@ $s.Save()
         let target_y = nav_y_for(self.page);
         let kn = 1.0 - (-self.dt * 15.0).exp();
         self.nav_y += (target_y - self.nav_y) * kn;
-        for i in 0..3 {
+        for i in 0..Page::ALL.len() {
             let active_target = if i == self.page.index() { 1.0 } else { 0.0 };
             self.nav_active[i] += (active_target - self.nav_active[i]) * (1.0 - (-self.dt * 12.0).exp());
             let rect = nav_item_rect(i);
@@ -1524,13 +1725,14 @@ $s.Save()
                 .map(|k| ctx.input(|i| i.key_pressed(k)))
                 .unwrap_or(false)
         };
-        let (k_launch, k_home, k_settings, k_help, k_help_alt, k_back) = (
+        let (k_launch, k_home, k_settings, k_help, k_help_alt, k_back, k_account) = (
             pressed(&hk.launch),
             pressed(&hk.home),
             pressed(&hk.settings),
             pressed(&hk.help),
             pressed(&hk.help_alt),
             pressed(&hk.back),
+            pressed(&hk.account),
         );
         if k_home {
             self.navigate_to(Page::Home, ctx, None);
@@ -1538,6 +1740,8 @@ $s.Save()
             self.navigate_to(Page::Settings, ctx, None);
         } else if k_help || k_help_alt {
             self.navigate_to(Page::Help, ctx, None);
+        } else if k_account {
+            self.navigate_to(Page::Account, ctx, None);
         }
         if k_back && self.page != Page::Home {
             self.navigate_to(Page::Home, ctx, None);
@@ -1631,6 +1835,7 @@ impl eframe::App for LauncherApp {
         self.sync_discord();
         self.poll_maintenance();
         self.poll_download(ctx);
+        self.poll_account();
 
         let full = Rect::from_min_size(Pos2::ZERO, vec2(WIN_W, WIN_H));
         let main = main_area();
@@ -1713,6 +1918,7 @@ impl eframe::App for LauncherApp {
                         Page::Home => views::home::show(self, &mut page_ui, page_rect),
                         Page::Settings => views::settings::show(self, &mut page_ui, page_rect),
                         Page::Help => views::help::show(self, &mut page_ui, page_rect),
+                        Page::Account => views::account::show(self, &mut page_ui, page_rect),
                     }
                 }
 

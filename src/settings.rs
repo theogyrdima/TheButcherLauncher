@@ -58,6 +58,7 @@ pub struct Hotkeys {
     pub help: String,
     pub help_alt: String,
     pub back: String,
+    pub account: String,
 }
 
 impl Default for Hotkeys {
@@ -69,11 +70,12 @@ impl Default for Hotkeys {
             help: "3".to_owned(),
             help_alt: "F1".to_owned(),
             back: "Escape".to_owned(),
+            account: "4".to_owned(),
         }
     }
 }
 
-pub const HOTKEY_ACTIONS: usize = 6;
+pub const HOTKEY_ACTIONS: usize = 7;
 
 impl Hotkeys {
     /// Short descriptions shown in the "Горячие клавиши" card.
@@ -84,6 +86,7 @@ impl Hotkeys {
         "Помощь",
         "Помощь (доп.)",
         "Назад на главную",
+        "Аккаунт",
     ];
 
     pub fn get(&self, index: usize) -> &str {
@@ -93,7 +96,8 @@ impl Hotkeys {
             2 => &self.settings,
             3 => &self.help,
             4 => &self.help_alt,
-            _ => &self.back,
+            5 => &self.back,
+            _ => &self.account,
         }
     }
 
@@ -104,7 +108,8 @@ impl Hotkeys {
             2 => self.settings = key.to_owned(),
             3 => self.help = key.to_owned(),
             4 => self.help_alt = key.to_owned(),
-            _ => self.back = key.to_owned(),
+            5 => self.back = key.to_owned(),
+            _ => self.account = key.to_owned(),
         }
     }
 

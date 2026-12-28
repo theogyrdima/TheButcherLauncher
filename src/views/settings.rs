@@ -44,6 +44,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
             r"Путь к MiStrike.exe, например D:\MiStrikeBuild\MiStrikeRelease\MiStrike.exe",
             now_time,
             invalid,
+            false,
         );
         if app.focus_game_path {
             resp.request_focus();
@@ -122,6 +123,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
             "Например: -screen-fullscreen 1 -popupwindow",
             now_time,
             args_invalid,
+            false,
         );
         resp.changed()
     };

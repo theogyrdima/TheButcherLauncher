@@ -127,6 +127,7 @@ pub fn text_input(
     hint: &str,
     _time: f32,
     invalid: bool,
+    masked: bool,
 ) -> Response {
     let id = ui.id().with(("text_input", id_salt));
     let focused = ui.memory(|m| m.has_focus(id));
@@ -160,6 +161,7 @@ pub fn text_input(
         .text_color(INK)
         .hint_text(egui::RichText::new(hint).font(text(14.0)).color(DIM))
         .frame(false)
+        .password(masked)
         .margin(Margin::symmetric(13, 9))
         .desired_width(f32::INFINITY)
         .clip_text(true);

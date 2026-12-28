@@ -89,7 +89,7 @@ pub fn sidebar(app: &mut LauncherApp, ui: &mut Ui, _full: Rect) {
             Color32::WHITE,
         );
     } else {
-        // Settings / Help: black-and-white theme — a near-black matte glass
+        // Settings / Help / Account: black-and-white theme — a near-black matte glass
         // panel over the acrylic-blurred backdrop.
         p.rect_filled(side, cr(24.0), Color32::from_rgba_unmultiplied(10, 11, 15, 228));
     }
@@ -121,13 +121,13 @@ pub fn sidebar(app: &mut LauncherApp, ui: &mut Ui, _full: Rect) {
     );
 
     // ---- Navigation -------------------------------------------------------
-    // Only Home (MiStrike) uses the raspberry accent #BD1252; Settings and Help
-    // stay strictly black-and-white: white active pill with dark content.
+    // Only Home (MiStrike) uses the raspberry accent #BD1252; Settings, Help
+    // and Account stay strictly black-and-white: white active pill with dark content.
     let home_accent = app.page == Page::Home;
     let active_fill = if home_accent { GAME_ACCENT } else { WHITE };
     let active_ink = if home_accent { WHITE } else { Color32::from_rgb(13, 22, 33) };
     let pill = Rect::from_min_size(Pos2::new(NAV_X, app.nav_y), vec2(NAV_W, NAV_H));
-    let av_sum = (app.nav_active[0] + app.nav_active[1] + app.nav_active[2]).clamp(0.0, 1.0);
+    let av_sum: f32 = app.nav_active.iter().sum::<f32>().clamp(0.0, 1.0);
     if av_sum > 0.01 {
         p.rect_filled(pill, cr(11.0), active_fill);
     }

@@ -9,8 +9,11 @@ Lucide icons (ISC License) — https://lucide.dev
   refresh (refresh-cw), reset (rotate-ccw), search, check, alert (triangle-alert),
   info, close (x), minimize (minus), arrow_right (arrow-right),
   chevron_right (chevron-right), external (external-link), snowflake,
-  sparkle (sparkles), gamepad (gamepad-2), more (ellipsis)
+  sparkle (sparkles), gamepad (gamepad-2), more (ellipsis),
+  user (user-round), log_out (log-out)
 
-Discord logo — Simple Icons (CC0 1.0) — https://simpleicons.org
-  discord.svg — used only to indicate Discord Rich Presence status.
-  Discord is a trademark of Discord Inc.
+Discord / Google / Telegram logos — Simple Icons (CC0 1.0) — https://simpleicons.org
+  discord.svg  — Discord Rich Presence status in Settings.
+  google.svg   — "Sign in with Google" button and account profile.
+  telegram.svg — "Sign in with Telegram" button and account profile.
+  Discord, Google and Telegram are trademarks of their respective owners.

@@ -128,12 +128,12 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
     // ---- Right column: hotkeys (click a keycap to rebind) ----------------
     let right_x = left.right() + 16.0;
     let right_w = rect.right() - right_x;
-    let hot_h = 268.0;
+    let hot_h = 276.0;
     let hot = Rect::from_min_size(Pos2::new(right_x, top), vec2(right_w, hot_h));
     fx::card(&p, hot, 16.0, card_fill());
     card_label(&p, hot, Icon::Sparkle, "Горячие клавиши");
 
-    let mut ky = hot.top() + 42.0;
+    let mut ky = hot.top() + 40.0;
     for i in 0..settings::HOTKEY_ACTIONS {
         let cap = Rect::from_min_size(Pos2::new(hot.left() + 20.0, ky), vec2(92.0, 24.0));
         let cap_id = ui.id().with(("hotkey_cap", i));
@@ -175,7 +175,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
             hot.width() - 20.0 - 92.0 - 12.0 - 14.0,
             None,
         );
-        ky += 31.0;
+        ky += 28.0;
     }
     let hint = if app.capture_hotkey.is_some() {
         "Нажмите нужную клавишу · Esc — отмена"
@@ -202,10 +202,10 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
     let inner_x = files.left() + 20.0;
     let inner_w = files.width() - 40.0;
 
-    paint_text(&p, Pos2::new(inner_x, files.top() + 54.0), Align2::LEFT_CENTER, "Файл настроек", text(11.2), DIM, 0.05, f32::INFINITY, None);
-    let box1 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 66.0), vec2(inner_w, 38.0));
+    paint_text(&p, Pos2::new(inner_x, files.top() + 48.0), Align2::LEFT_CENTER, "Файл настроек", text(11.2), DIM, 0.05, f32::INFINITY, None);
+    let box1 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 60.0), vec2(inner_w, 38.0));
     path_box(&p, box1, &app.settings_path.display().to_string());
-    let btn1 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 112.0), vec2(inner_w, 38.0));
+    let btn1 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 102.0), vec2(inner_w, 38.0));
     let open_cfg = Button::new("open_settings_folder", "Открыть папку настроек")
         .icon(Icon::Folder)
         .font_size(13.4)
@@ -216,11 +216,11 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         app.open_settings_folder(&ctx, pos);
     }
 
-    paint_text(&p, Pos2::new(inner_x, files.top() + 176.0), Align2::LEFT_CENTER, "Папка с игрой", text(11.2), DIM, 0.05, f32::INFINITY, None);
+    paint_text(&p, Pos2::new(inner_x, files.top() + 157.0), Align2::LEFT_CENTER, "Папка с игрой", text(11.2), DIM, 0.05, f32::INFINITY, None);
     let game_dir = settings::file_parent_display(&settings::clean_path(&app.settings.game_path));
-    let box2 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 188.0), vec2(inner_w, 38.0));
+    let box2 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 169.0), vec2(inner_w, 38.0));
     path_box(&p, box2, &game_dir);
-    let btn2 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 234.0), vec2(inner_w, 38.0));
+    let btn2 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 211.0), vec2(inner_w, 38.0));
     let open_game = Button::new("help_open_game_folder", "Открыть папку с игрой")
         .icon(Icon::External)
         .font_size(13.4)
