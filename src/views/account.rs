@@ -52,6 +52,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
     fx::card(&p, aux, 16.0, card_fill());
     card_label(&p, main, Icon::Account, "Профиль TheButcher");
 
+    let signed_in = app.account.is_some() && app.sign_in.is_none();
     if app.sign_in.is_some() {
         waiting_card(app, ui, &p, main);
     } else if let Some(profile) = app.account.clone() {
@@ -64,7 +65,150 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         signed_out_card(app, ui, &p, main);
     }
 
-    setup_card(app, ui, &p, aux);
+    if signed_in && app.account_aux_tab == AccountAuxTab::Progress {
+        progress_card(app, ui, &p, aux);
+    } else {
+        setup_card(app, ui, &p, aux);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Card 2 (signed in, default tab): game progress in Firebase
+// ---------------------------------------------------------------------------
+
+fn format_sync_time(ts: i64) -> String {
+    if ts <= 0 {
+        return "только что".to_owned();
+    }
+    let st = std::time::UNIX_EPOCH + std::time::Duration::from_secs(ts as u64);
+    let dt: chrono::DateTime<chrono::Local> =
+        chrono::DateTime::<chrono::Utc>::from(st).with_timezone(&chrono::Local);
+    dt.format("%d.%m.%Y %H:%M").to_string()
+}
+
+fn progress_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) {
+    let ctx = ui.ctx().clone();
+    card_label(p, c, Icon::Refresh, "Прогресс в аккаунте");
+
+    let switch_rect = Rect::from_min_size(
+        Pos2::new(c.right() - 20.0 - 176.0, c.top() + 9.0),
+        vec2(176.0, 30.0),
+    );
+    let switch = pill_link(ui, switch_rect, "account_tab_telegram", "Настройка Telegram", app.time);
+    if switch.clicked() {
+        app.account_aux_tab = AccountAuxTab::Telegram;
+    }
+
+    let busy = app.progress_rx.is_some();
+    let status_y = c.top() + 78.0;
+    let icon_x = c.left() + 30.0;
+    let text_x = c.left() + 46.0;
+    let max_w = c.width() - 66.0;
+    match &app.progress_state {
+        ProgressState::Idle => {
+            icons::draw_icon(p, Icon::Info, Pos2::new(icon_x, status_y), 14.0, MUTED);
+            paint_text(
+                p,
+                Pos2::new(text_x, status_y - 0.5),
+                Align2::LEFT_CENTER,
+                "Прогресс ещё не синхронизирован",
+                medium(13.0),
+                INK_SOFT,
+                0.04,
+                max_w,
+                None,
+            );
+        }
+        ProgressState::Busy(op) => {
+            icons::spinner(p, Pos2::new(icon_x, status_y), 5.0, 1.8, app.time * 320.0, WHITE);
+            let label = match op {
+                ProgressOp::AutoLink => "Синхронизация с Firebase…",
+                ProgressOp::Upload => "Сохраняем прогресс в аккаунт…",
+                ProgressOp::Download => "Загружаем прогресс из аккаунта…",
+            };
+            paint_text(
+                p,
+                Pos2::new(text_x, status_y - 0.5),
+                Align2::LEFT_CENTER,
+                label,
+                medium(13.0),
+                INK,
+                0.04,
+                max_w,
+                None,
+            );
+        }
+        ProgressState::Synced { at, uploaded } => {
+            let text = if *uploaded {
+                format!("Прогресс сохранён в аккаунт · {}", format_sync_time(*at))
+            } else {
+                format!("Прогресс загружен из аккаунта · {}", format_sync_time(*at))
+            };
+            icons::draw_icon(p, Icon::Check, Pos2::new(icon_x, status_y), 14.0, GREEN);
+            paint_text(
+                p,
+                Pos2::new(text_x, status_y - 0.5),
+                Align2::LEFT_CENTER,
+                &text,
+                medium(13.0),
+                mix(GREEN, WHITE, 0.45),
+                0.04,
+                max_w,
+                None,
+            );
+        }
+        ProgressState::Error(err) => {
+            icons::draw_icon(p, Icon::Alert, Pos2::new(icon_x, status_y), 14.0, ERROR);
+            let msg = ellipsize_end(p, err, medium(12.4), max_w);
+            paint_text(
+                p,
+                Pos2::new(text_x, status_y - 0.5),
+                Align2::LEFT_CENTER,
+                &msg,
+                medium(12.4),
+                ERROR,
+                0.04,
+                f32::INFINITY,
+                None,
+            );
+        }
+    }
+
+    paint_text(
+        p,
+        Pos2::new(c.left() + 24.0, c.top() + 106.0),
+        Align2::LEFT_TOP,
+        "Прогресс MiStrike (реестр Windows) сохраняется в Firebase при выходе из игры и загружается при входе в аккаунт. Кнопки ниже — для ручной синхронизации.",
+        text(11.8),
+        Color32::from_rgb(153, 168, 186),
+        0.04,
+        c.width() - 48.0,
+        Some(17.5),
+    );
+
+    let btn_y = c.top() + 162.0;
+    let btn_h = 42.0;
+    let save_rect = Rect::from_min_size(Pos2::new(c.left() + 22.0, btn_y), vec2(232.0, btn_h));
+    let save = Button::new("progress_upload", "Сохранить в аккаунт")
+        .icon(Icon::Refresh)
+        .variant(ButtonVariant::Secondary)
+        .font_size(13.4)
+        .radius(21.0)
+        .show(ui, save_rect, app.time);
+    if save.clicked() && !busy {
+        app.start_progress_sync(ProgressOp::Upload, &ctx);
+    }
+
+    let load_rect = Rect::from_min_size(Pos2::new(save_rect.right() + 10.0, btn_y), vec2(246.0, btn_h));
+    let load = Button::new("progress_download", "Загрузить из аккаунта")
+        .icon(Icon::Reset)
+        .variant(ButtonVariant::Secondary)
+        .font_size(13.4)
+        .radius(21.0)
+        .show(ui, load_rect, app.time);
+    if load.clicked() && !busy {
+        app.start_progress_sync(ProgressOp::Download, &ctx);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -545,6 +689,16 @@ fn edit_name_card(
 
 fn setup_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) {
     card_label(p, c, Icon::Settings, "Настройка Telegram");
+    let signed_in = app.account.is_some() && app.sign_in.is_none();
+    if signed_in {
+        let back_rect = Rect::from_min_size(
+            Pos2::new(c.right() - 20.0 - 122.0, c.top() + 9.0),
+            vec2(122.0, 30.0),
+        );
+        if pill_link(ui, back_rect, "account_back_progress", "К прогрессу", app.time).clicked() {
+            app.account_aux_tab = AccountAuxTab::Progress;
+        }
+    }
 
     let ready = app.account_config.all_ready();
     let expanded = app.account_setup_open || !ready;
@@ -631,8 +785,9 @@ fn setup_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) {
 
     // Expanded editor: Telegram Client ID + Client Secret only.
     if ready {
+        let gutter = if signed_in { 122.0 + 8.0 } else { 0.0 };
         let collapse_rect = Rect::from_min_size(
-            Pos2::new(c.right() - 20.0 - 112.0, c.top() + 9.0),
+            Pos2::new(c.right() - 20.0 - 112.0 - gutter, c.top() + 9.0),
             vec2(112.0, 30.0),
         );
         let collapse = pill_link(ui, collapse_rect, "account_setup_collapse", "Свернуть", app.time);

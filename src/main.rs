@@ -4,6 +4,7 @@ mod account;
 mod acrylic;
 mod app;
 mod audio;
+mod firebase;
 mod discord;
 mod fx;
 mod game_backup;

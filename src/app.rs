@@ -2,6 +2,7 @@
 
 use crate::account::{self, AccountProfile, OAuthConfig, Provider, SignInEvent, SignInTask};
 use crate::discord::{DiscordRpc, DiscordState, Presence};
+use crate::firebase;
 use crate::game_backup;
 use crate::game_update;
 use crate::fx::{self, ease_out_cubic, Ripple, Spark};
@@ -258,6 +259,41 @@ pub struct DownloadTask {
     pub speed_bps: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountAuxTab {
+    Progress,
+    Telegram,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProgressOp {
+    /// After sign-in: download cloud progress if it exists, otherwise upload local.
+    AutoLink,
+    Upload,
+    Download,
+}
+
+#[derive(Clone, Debug)]
+pub enum ProgressState {
+    Idle,
+    Busy(ProgressOp),
+    Synced { at: i64, uploaded: bool },
+    Error(String),
+}
+
+pub enum SyncResultKind {
+    Uploaded { at: i64 },
+    Downloaded { at: i64 },
+    Empty,
+    NoCloud,
+}
+
+pub struct ProgressOutcome {
+    pub uid: String,
+    pub refresh_token: String,
+    pub result: Result<SyncResultKind, String>,
+}
+
 pub struct LauncherApp {
     // Navigation
     pub page: Page,
@@ -353,6 +389,10 @@ pub struct LauncherApp {
     pub account_preview: bool,
     pub account_editing: bool,
     pub account_name_input: String,
+    pub account_aux_tab: AccountAuxTab,
+    pub progress_state: ProgressState,
+    pub progress_rx: Option<Receiver<Result<ProgressOutcome, String>>>,
+    pub progress_owner: String,
 }
 
 impl LauncherApp {
@@ -535,6 +575,10 @@ impl LauncherApp {
             account_preview,
             account_editing: false,
             account_name_input: String::new(),
+            account_aux_tab: AccountAuxTab::Progress,
+            progress_state: ProgressState::Idle,
+            progress_rx: None,
+            progress_owner: String::new(),
 
             screenshot: opts.screenshot.map(|path| ScreenshotJob {
                 path,
@@ -545,6 +589,15 @@ impl LauncherApp {
             }),
         };
 
+        if matches!(
+            preview_kind.as_str(),
+            "signed_in_google" | "signed_in_telegram" | "editing_google"
+        ) {
+            app.progress_state = ProgressState::Synced {
+                at: 1_798_400_000,
+                uploaded: true,
+            };
+        }
         if preview_kind == "editing_google" {
             app.begin_account_name_edit();
         }
@@ -789,6 +842,10 @@ impl LauncherApp {
                     ToastKind::Error,
                     format!("Игра завершилась с кодом {code} · {dur}"),
                 ),
+            }
+            // Save MiStrike progress to the signed-in account after every game session.
+            if self.account.is_some() && self.sign_in.is_none() {
+                self.start_progress_sync(ProgressOp::Upload, ctx);
             }
         }
     }
@@ -1453,7 +1510,7 @@ $s.Save()
     // Account sign-in (Google / Telegram)
     // -----------------------------------------------------------------------
 
-    fn poll_account(&mut self) {
+    fn poll_account(&mut self, ctx: &Context) {
         let Some(task) = self.sign_in.as_mut() else {
             return;
         };
@@ -1498,7 +1555,12 @@ $s.Save()
                 self.account_editing = false;
                 self.account_name_input.clear();
                 self.account_setup_saved = false;
+                self.account_aux_tab = AccountAuxTab::Progress;
+                self.progress_state = ProgressState::Idle;
+                self.progress_rx = None;
+                self.progress_owner.clear();
                 self.toast(ToastKind::Success, format!("Вы вошли через {provider}"));
+                self.start_progress_sync(ProgressOp::AutoLink, ctx);
             }
             Err(err) => {
                 self.account_error = Some(err.clone());
@@ -1512,6 +1574,9 @@ $s.Save()
             return;
         }
         self.account_error = None;
+        self.progress_rx = None;
+        self.progress_state = ProgressState::Idle;
+        self.progress_owner.clear();
         let cfg = self.account_config.normalized();
         match account::start_sign_in(provider, &cfg) {
             Ok(task) => {
@@ -1557,7 +1622,119 @@ $s.Save()
         self.account_editing = false;
         self.account_name_input.clear();
         self.account_setup_saved = false;
+        self.account_aux_tab = AccountAuxTab::Progress;
+        self.progress_state = ProgressState::Idle;
+        self.progress_rx = None;
+        self.progress_owner.clear();
         self.toast(ToastKind::Info, "Вы вышли из аккаунта".to_owned());
+    }
+
+    // -----------------------------------------------------------------------
+    // Account progress sync (Firebase Auth + Cloud Firestore)
+    // -----------------------------------------------------------------------
+
+    pub fn start_progress_sync(&mut self, op: ProgressOp, ctx: &Context) {
+        if self.account_preview || self.screenshot.is_some() {
+            return;
+        }
+        if self.progress_rx.is_some() || self.sign_in.is_some() {
+            return;
+        }
+        let Some(profile) = self.account.clone() else {
+            return;
+        };
+        let owner = format!("{}:{}", firebase::provider_key(profile.provider), profile.id);
+        self.progress_state = ProgressState::Busy(op);
+        let (tx, rx) = mpsc::channel();
+        self.progress_rx = Some(rx);
+        self.progress_owner = owner;
+        let ctx_bg = ctx.clone();
+        std::thread::spawn(move || {
+            let outcome = run_progress_sync(profile, op);
+            let _ = tx.send(outcome);
+            ctx_bg.request_repaint();
+        });
+    }
+
+    fn poll_progress(&mut self) {
+        let Some(rx) = &self.progress_rx else {
+            return;
+        };
+        let received = match rx.try_recv() {
+            Ok(value) => Some(value),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(
+                "Синхронизация прогресса неожиданно прервалась.".to_owned(),
+            )),
+        };
+        let Some(result) = received else {
+            return;
+        };
+        self.progress_rx = None;
+        let owner = std::mem::take(&mut self.progress_owner);
+        let same_account = self
+            .account
+            .as_ref()
+            .map(|p| format!("{}:{}", firebase::provider_key(p.provider), p.id) == owner)
+            .unwrap_or(false);
+        if !same_account {
+            return;
+        }
+        match result {
+            Ok(outcome) => {
+                let mut save_error: Option<String> = None;
+                if let Some(profile) = self.account.as_mut() {
+                    let changed = profile.firebase_uid != outcome.uid
+                        || profile.firebase_refresh != outcome.refresh_token;
+                    profile.firebase_uid = outcome.uid;
+                    profile.firebase_refresh = outcome.refresh_token;
+                    if changed {
+                        if let Err(err) = account::save_profile(profile) {
+                            save_error = Some(format!(
+                                "Не удалось сохранить сессию Firebase: {err}"
+                            ));
+                        }
+                    }
+                }
+                if let Some(err) = save_error {
+                    self.toast(ToastKind::Error, err);
+                }
+                match outcome.result {
+                    Ok(SyncResultKind::Uploaded { at }) => {
+                        self.progress_state = ProgressState::Synced { at, uploaded: true };
+                        self.toast(ToastKind::Success, "Прогресс сохранён в аккаунт".to_owned());
+                    }
+                    Ok(SyncResultKind::Downloaded { at }) => {
+                        self.progress_state = ProgressState::Synced { at, uploaded: false };
+                        self.toast(
+                            ToastKind::Success,
+                            "Прогресс загружен из аккаунта".to_owned(),
+                        );
+                    }
+                    Ok(SyncResultKind::Empty) => {
+                        self.progress_state = ProgressState::Idle;
+                        self.toast(
+                            ToastKind::Info,
+                            "Прогресс пока не найден — запустите игру, он сохранится автоматически."
+                                .to_owned(),
+                        );
+                    }
+                    Ok(SyncResultKind::NoCloud) => {
+                        let msg = "В аккаунте пока нет сохранённого прогресса.".to_owned();
+                        self.progress_state = ProgressState::Error(msg.clone());
+                        self.toast(ToastKind::Info, msg);
+                    }
+                    Err(err) => {
+                        self.progress_state = ProgressState::Error(err.clone());
+                        self.toast(ToastKind::Error, err);
+                    }
+                }
+            }
+            Err(err) => {
+                self.progress_state = ProgressState::Error(err.clone());
+                self.toast(ToastKind::Error, err);
+            }
+        }
     }
 
     pub fn begin_account_name_edit(&mut self) {
@@ -1889,7 +2066,8 @@ impl eframe::App for LauncherApp {
         self.sync_discord();
         self.poll_maintenance();
         self.poll_download(ctx);
-        self.poll_account();
+        self.poll_account(ctx);
+        self.poll_progress();
 
         let full = Rect::from_min_size(Pos2::ZERO, vec2(WIN_W, WIN_H));
         let main = main_area();
@@ -2032,4 +2210,72 @@ fn game_dir_of(game_path: &str) -> Option<PathBuf> {
         return None;
     }
     Some(dir.to_path_buf())
+}
+
+/// Background worker: signs in to Firebase for the account, then performs the
+/// requested progress operation. Returns the refreshed Firebase session even
+/// when the operation itself fails, so the UI can persist new tokens.
+fn run_progress_sync(
+    profile: AccountProfile,
+    op: ProgressOp,
+) -> Result<ProgressOutcome, String> {
+    let provider = firebase::provider_key(profile.provider);
+    let session = if !profile.firebase_refresh.trim().is_empty() {
+        match firebase::refresh_session(profile.firebase_refresh.trim()) {
+            Ok(session) => session,
+            Err(_) => firebase::sign_in_account(profile.provider, &profile.id)?,
+        }
+    } else {
+        firebase::sign_in_account(profile.provider, &profile.id)?
+    };
+
+    let result = (|| -> Result<SyncResultKind, String> {
+        match op {
+            ProgressOp::AutoLink => {
+                match firebase::download_progress(&session.uid, &session.id_token)? {
+                    Some((bytes, at)) => {
+                        firebase::import_progress(&bytes)?;
+                        Ok(SyncResultKind::Downloaded { at })
+                    }
+                    None => match firebase::export_progress() {
+                        Ok(bytes) => {
+                            let at = firebase::upload_progress(
+                                &session.uid,
+                                &session.id_token,
+                                provider,
+                                &bytes,
+                            )?;
+                            Ok(SyncResultKind::Uploaded { at })
+                        }
+                        Err(_) => Ok(SyncResultKind::Empty),
+                    },
+                }
+            }
+            ProgressOp::Upload => {
+                let bytes = firebase::export_progress()?;
+                let at = firebase::upload_progress(
+                    &session.uid,
+                    &session.id_token,
+                    provider,
+                    &bytes,
+                )?;
+                Ok(SyncResultKind::Uploaded { at })
+            }
+            ProgressOp::Download => {
+                match firebase::download_progress(&session.uid, &session.id_token)? {
+                    Some((bytes, at)) => {
+                        firebase::import_progress(&bytes)?;
+                        Ok(SyncResultKind::Downloaded { at })
+                    }
+                    None => Ok(SyncResultKind::NoCloud),
+                }
+            }
+        }
+    })();
+
+    Ok(ProgressOutcome {
+        uid: session.uid,
+        refresh_token: session.refresh_token,
+        result,
+    })
 }

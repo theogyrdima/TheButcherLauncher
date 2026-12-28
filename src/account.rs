@@ -107,6 +107,10 @@ pub struct AccountProfile {
     #[serde(default)]
     pub picture: String,
     pub signed_in_at: i64,
+    #[serde(default)]
+    pub firebase_uid: String,
+    #[serde(default)]
+    pub firebase_refresh: String,
 }
 
 impl AccountProfile {
@@ -186,6 +190,8 @@ impl AccountProfile {
             phone: String::new(),
             picture: String::new(),
             signed_in_at: 1_798_400_000,
+            firebase_uid: String::new(),
+            firebase_refresh: String::new(),
         }
     }
 
@@ -199,6 +205,8 @@ impl AccountProfile {
             phone: String::new(),
             picture: String::new(),
             signed_in_at: 1_798_400_000,
+            firebase_uid: String::new(),
+            firebase_refresh: String::new(),
         }
     }
 }
@@ -771,6 +779,8 @@ fn parse_google_profile(user: &serde_json::Value) -> Result<AccountProfile, Stri
         phone: String::new(),
         picture,
         signed_in_at: unix_now(),
+        firebase_uid: String::new(),
+        firebase_refresh: String::new(),
     })
 }
 
@@ -953,6 +963,8 @@ fn profile_from_telegram_claims(claims: &serde_json::Value) -> Result<AccountPro
             .unwrap_or("")
             .to_owned(),
         signed_in_at: unix_now(),
+        firebase_uid: String::new(),
+        firebase_refresh: String::new(),
     })
 }
 
