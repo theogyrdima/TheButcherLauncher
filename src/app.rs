@@ -351,6 +351,8 @@ pub struct LauncherApp {
     pub account_error: Option<String>,
     pub sign_in: Option<SignInTask>,
     pub account_preview: bool,
+    pub account_editing: bool,
+    pub account_name_input: String,
 }
 
 impl LauncherApp {
@@ -395,6 +397,10 @@ impl LauncherApp {
             let mut task = None;
             match preview_kind.as_str() {
                 "signed_in_google" => {
+                    cfg = OAuthConfig::preview_ready();
+                    profile = Some(AccountProfile::preview_google());
+                }
+                "editing_google" => {
                     cfg = OAuthConfig::preview_ready();
                     profile = Some(AccountProfile::preview_google());
                 }
@@ -527,6 +533,8 @@ impl LauncherApp {
             account_error: None,
             sign_in,
             account_preview,
+            account_editing: false,
+            account_name_input: String::new(),
 
             screenshot: opts.screenshot.map(|path| ScreenshotJob {
                 path,
@@ -536,6 +544,10 @@ impl LauncherApp {
                 saved: false,
             }),
         };
+
+        if preview_kind == "editing_google" {
+            app.begin_account_name_edit();
+        }
 
         if demo_mode == DemoMode::Running {
             app.demo_started_at = Some(
@@ -1483,6 +1495,8 @@ $s.Save()
                 let provider = profile.provider.title();
                 self.account = Some(profile);
                 self.account_error = None;
+                self.account_editing = false;
+                self.account_name_input.clear();
                 self.account_setup_saved = false;
                 self.toast(ToastKind::Success, format!("Вы вошли через {provider}"));
             }
@@ -1540,8 +1554,50 @@ $s.Save()
         }
         self.account = None;
         self.account_error = None;
+        self.account_editing = false;
+        self.account_name_input.clear();
         self.account_setup_saved = false;
         self.toast(ToastKind::Info, "Вы вышли из аккаунта".to_owned());
+    }
+
+    pub fn begin_account_name_edit(&mut self) {
+        let Some(profile) = &self.account else {
+            return;
+        };
+        self.account_name_input = profile.display_name();
+        self.account_editing = true;
+        self.account_error = None;
+    }
+
+    pub fn cancel_account_name_edit(&mut self) {
+        self.account_editing = false;
+        self.account_name_input.clear();
+        self.account_error = None;
+    }
+
+    pub fn save_account_name(&mut self) {
+        let name = self.account_name_input.trim().to_owned();
+        if name.is_empty() {
+            self.account_error = Some("Имя не может быть пустым.".to_owned());
+            return;
+        }
+        let Some(profile) = self.account.as_mut() else {
+            return;
+        };
+        profile.name = name;
+        if !self.account_preview {
+            if let Err(err) = account::save_profile(profile) {
+                self.toast(
+                    ToastKind::Error,
+                    format!("Не удалось сохранить имя профиля: {err}"),
+                );
+                return;
+            }
+        }
+        self.account_editing = false;
+        self.account_name_input.clear();
+        self.account_error = None;
+        self.toast(ToastKind::Success, "Имя профиля сохранено".to_owned());
     }
 
     pub fn save_account_setup(&mut self) {

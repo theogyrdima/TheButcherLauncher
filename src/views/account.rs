@@ -55,7 +55,11 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
     if app.sign_in.is_some() {
         waiting_card(app, ui, &p, main);
     } else if let Some(profile) = app.account.clone() {
-        signed_in_card(app, ui, &p, main, &profile);
+        if app.account_editing {
+            edit_name_card(app, ui, &p, main, &profile);
+        } else {
+            signed_in_card(app, ui, &p, main, &profile);
+        }
     } else {
         signed_out_card(app, ui, &p, main);
     }
@@ -390,6 +394,17 @@ fn signed_in_card(
         app.sign_out_account();
     }
 
+    let edit_rect = Rect::from_min_size(Pos2::new(out_rect.right() + 10.0, c.top() + 222.0), vec2(188.0, 42.0));
+    let edit = Button::new("account_edit_name", "Редактировать")
+        .icon(Icon::Settings)
+        .variant(ButtonVariant::Secondary)
+        .font_size(13.8)
+        .radius(21.0)
+        .show(ui, edit_rect, app.time);
+    if edit.clicked() {
+        app.begin_account_name_edit();
+    }
+
     // Right-hand visual: provider glyph with a verified badge.
     let center = Pos2::new(c.right() - 124.0, c.top() + 158.0);
     p.circle_filled(center, 64.0, icon_disc_fill());
@@ -398,6 +413,130 @@ fn signed_in_card(
     p.circle_filled(badge, 20.0, card_fill());
     p.circle_filled(badge, 17.5, WHITE);
     icons::draw_icon(p, Icon::Check, badge, 16.0, Color32::from_rgb(13, 22, 33));
+}
+
+// ---------------------------------------------------------------------------
+// Card 1: editing the local profile name
+// ---------------------------------------------------------------------------
+
+fn edit_name_card(
+    app: &mut LauncherApp,
+    ui: &mut Ui,
+    p: &egui::Painter,
+    c: Rect,
+    profile: &AccountProfile,
+) {
+    let left = c.left() + 30.0;
+
+    paint_text(
+        p,
+        Pos2::new(left, c.top() + 62.0),
+        Align2::LEFT_TOP,
+        "Имя профиля",
+        bold(25.0),
+        INK,
+        -0.3,
+        f32::INFINITY,
+        None,
+    );
+    paint_text(
+        p,
+        Pos2::new(left, c.top() + 102.0),
+        Align2::LEFT_TOP,
+        "Новое имя отображается только в лаунчере и не меняет данные Google или Telegram.",
+        text(12.8),
+        Color32::from_rgb(160, 175, 193),
+        0.04,
+        500.0,
+        Some(18.5),
+    );
+
+    let now_time = app.time;
+    let invalid = app.account_name_input.trim().is_empty();
+    let input_rect = Rect::from_min_size(Pos2::new(left, c.top() + 154.0), vec2(440.0, 40.0));
+    let resp = widgets::text_input(
+        ui,
+        input_rect,
+        "account_name_input",
+        &mut app.account_name_input,
+        "Ваше имя",
+        now_time,
+        invalid,
+        false,
+    );
+    let enter = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if resp.changed() && app.account_error.is_some() {
+        app.account_error = None;
+    }
+
+    let hint_y = c.top() + 212.0;
+    if let Some(err) = &app.account_error {
+        let msg = ellipsize_end(p, err, medium(11.8), 520.0);
+        icons::draw_icon(p, Icon::Alert, Pos2::new(left + 7.0, hint_y), 13.0, ERROR);
+        paint_text(
+            p,
+            Pos2::new(left + 20.0, hint_y - 0.5),
+            Align2::LEFT_CENTER,
+            &msg,
+            medium(11.8),
+            ERROR,
+            0.04,
+            f32::INFINITY,
+            None,
+        );
+    } else {
+        paint_text(
+            p,
+            Pos2::new(left, hint_y),
+            Align2::LEFT_CENTER,
+            "Имя можно изменить в любой момент.",
+            text(11.6),
+            DIM,
+            0.04,
+            f32::INFINITY,
+            None,
+        );
+    }
+
+    let save_rect = Rect::from_min_size(Pos2::new(left, c.top() + 230.0), vec2(170.0, 42.0));
+    let save = Button::new("account_name_save", "Сохранить")
+        .icon(Icon::Check)
+        .variant(ButtonVariant::Primary)
+        .font_size(13.8)
+        .radius(21.0)
+        .show(ui, save_rect, app.time);
+    let cancel_rect = Rect::from_min_size(Pos2::new(save_rect.right() + 10.0, c.top() + 230.0), vec2(140.0, 42.0));
+    let cancel = Button::new("account_name_cancel", "Отмена")
+        .variant(ButtonVariant::Secondary)
+        .font_size(13.8)
+        .radius(21.0)
+        .show(ui, cancel_rect, app.time);
+
+    if save.clicked() || enter {
+        app.save_account_name();
+    } else if cancel.clicked() {
+        app.cancel_account_name_edit();
+    }
+
+    // Right-hand visual keeps the provider identity visible while editing.
+    let provider_icon = match profile.provider {
+        Provider::Google => Icon::Google,
+        Provider::Telegram => Icon::Telegram,
+    };
+    let center = Pos2::new(c.right() - 124.0, c.top() + 158.0);
+    p.circle_filled(center, 64.0, icon_disc_fill());
+    icons::draw_icon(p, provider_icon, center, 50.0, INK_SOFT);
+    paint_text(
+        p,
+        Pos2::new(center.x, center.y + 86.0),
+        Align2::CENTER_CENTER,
+        &format!("Вход через {}", profile.provider.title()),
+        text(11.4),
+        MUTED,
+        0.05,
+        f32::INFINITY,
+        None,
+    );
 }
 
 // ---------------------------------------------------------------------------
