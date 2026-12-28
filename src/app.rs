@@ -1504,10 +1504,8 @@ $s.Save()
                 self.sign_in = Some(task);
             }
             Err(err) => {
-                let missing = match provider {
-                    Provider::Google => !cfg.google_ready(),
-                    Provider::Telegram => !cfg.telegram_ready(),
-                };
+                // Google OAuth is built in; only Telegram needs local settings.
+                let missing = provider == Provider::Telegram && !cfg.telegram_ready();
                 if missing {
                     self.account_setup_open = true;
                 }

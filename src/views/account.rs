@@ -401,24 +401,24 @@ fn signed_in_card(
 }
 
 // ---------------------------------------------------------------------------
-// Card 2: OAuth client setup (Google + Telegram)
+// Card 2: Telegram login setup (Google OAuth is built into the launcher)
 // ---------------------------------------------------------------------------
 
 fn setup_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) {
-    card_label(p, c, Icon::Settings, "Настройка входа");
+    card_label(p, c, Icon::Settings, "Настройка Telegram");
 
     let ready = app.account_config.all_ready();
     let expanded = app.account_setup_open || !ready;
 
     if !expanded {
-        // Collapsed summary: both providers configured.
+        // Collapsed summary: Google works out of the box, Telegram is configured.
         let icon_y = c.top() + 76.0;
         icons::draw_icon(p, Icon::Check, Pos2::new(c.left() + 30.0, icon_y), 14.0, WHITE);
         paint_text(
             p,
             Pos2::new(c.left() + 44.0, icon_y - 0.5),
             Align2::LEFT_CENTER,
-            "Google — настроен",
+            "Google — встроен",
             medium(13.2),
             INK,
             0.05,
@@ -458,20 +458,11 @@ fn setup_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) {
             f32::INFINITY,
             None,
         );
-        let google_line = ellipsize_end(
-            p,
-            &format!(
-                "Google Redirect URI: {} · ключи хранятся локально в oauth.json",
-                account::google_redirect_uri(account::oauth_port())
-            ),
-            text(11.2),
-            c.width() - 48.0,
-        );
         paint_text(
             p,
             Pos2::new(c.left() + 24.0, c.top() + 136.0),
             Align2::LEFT_CENTER,
-            &google_line,
+            "Google OAuth уже встроен в лаунчер · ключи Telegram хранятся локально в oauth.json",
             text(11.2),
             DIM,
             0.04,
@@ -499,7 +490,7 @@ fn setup_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) {
         return;
     }
 
-    // Expanded editor.
+    // Expanded editor: Telegram Client ID + Client Secret only.
     if ready {
         let collapse_rect = Rect::from_min_size(
             Pos2::new(c.right() - 20.0 - 112.0, c.top() + 9.0),
@@ -515,20 +506,17 @@ fn setup_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) {
     let gap = 14.0;
     let col_w = (c.width() - 44.0 - gap) * 0.5;
     let input_h = 34.0;
-    let row1_label_y = c.top() + 46.0;
-    let row1_y = c.top() + 54.0;
-    let row2_label_y = c.top() + 98.0;
-    let row2_y = c.top() + 106.0;
+    let label_y = c.top() + 52.0;
+    let input_y = c.top() + 62.0;
 
     let now_time = app.time;
     let mut changed = false;
 
-    // Row 1: Google Client ID | Google Client Secret
     paint_text(
         p,
-        Pos2::new(inner_left, row1_label_y),
+        Pos2::new(inner_left, label_y),
         Align2::LEFT_CENTER,
-        "Google Client ID",
+        "Telegram Client ID",
         medium(10.8),
         MUTED,
         0.2,
@@ -538,60 +526,7 @@ fn setup_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) {
     let tg_left = inner_left + col_w + gap;
     paint_text(
         p,
-        Pos2::new(tg_left, row1_label_y),
-        Align2::LEFT_CENTER,
-        "Google Client Secret",
-        medium(10.8),
-        MUTED,
-        0.2,
-        f32::INFINITY,
-        None,
-    );
-
-    {
-        let r = Rect::from_min_size(Pos2::new(inner_left, row1_y), vec2(col_w, input_h));
-        let resp = widgets::text_input(
-            ui,
-            r,
-            "account_google_client_id",
-            &mut app.account_setup.google_client_id,
-            "1234567890-xxxx.apps.googleusercontent.com",
-            now_time,
-            false,
-            false,
-        );
-        changed |= resp.changed();
-    }
-    {
-        let r = Rect::from_min_size(Pos2::new(tg_left, row1_y), vec2(col_w, input_h));
-        let resp = widgets::text_input(
-            ui,
-            r,
-            "account_google_client_secret",
-            &mut app.account_setup.google_client_secret,
-            "GOCSPX-… из Google Cloud Console",
-            now_time,
-            false,
-            true,
-        );
-        changed |= resp.changed();
-    }
-
-    // Row 2: Telegram Client ID | Telegram Client Secret
-    paint_text(
-        p,
-        Pos2::new(inner_left, row2_label_y),
-        Align2::LEFT_CENTER,
-        "Telegram Client ID",
-        medium(10.8),
-        MUTED,
-        0.2,
-        f32::INFINITY,
-        None,
-    );
-    paint_text(
-        p,
-        Pos2::new(tg_left, row2_label_y),
+        Pos2::new(tg_left, label_y),
         Align2::LEFT_CENTER,
         "Telegram Client Secret",
         medium(10.8),
@@ -602,7 +537,7 @@ fn setup_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) {
     );
 
     {
-        let r = Rect::from_min_size(Pos2::new(inner_left, row2_y), vec2(col_w, input_h));
+        let r = Rect::from_min_size(Pos2::new(inner_left, input_y), vec2(col_w, input_h));
         let resp = widgets::text_input(
             ui,
             r,
@@ -616,7 +551,7 @@ fn setup_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) {
         changed |= resp.changed();
     }
     {
-        let r = Rect::from_min_size(Pos2::new(tg_left, row2_y), vec2(col_w, input_h));
+        let r = Rect::from_min_size(Pos2::new(tg_left, input_y), vec2(col_w, input_h));
         let resp = widgets::text_input(
             ui,
             r,
@@ -635,12 +570,12 @@ fn setup_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) {
         app.account_setup_saved = false;
     }
 
-    // Helper lines: provider setup and the exact Telegram Redirect URI to register.
+    // Helper lines: BotFather setup and the exact Redirect URI to register.
     paint_text(
         p,
-        Pos2::new(inner_left, c.top() + 153.0),
+        Pos2::new(inner_left, c.top() + 122.0),
         Align2::LEFT_CENTER,
-        "Google — OAuth-клиент типа Desktop app · Telegram — BotFather → Login Widget → OpenID Connect (RS256).",
+        "BotFather → Login Widget → OpenID Connect (RS256). Google уже встроен в лаунчер и настроек не требует.",
         text(10.6),
         DIM,
         0.03,
@@ -653,7 +588,7 @@ fn setup_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) {
     );
     paint_text(
         p,
-        Pos2::new(inner_left, c.top() + 167.0),
+        Pos2::new(inner_left, c.top() + 138.0),
         Align2::LEFT_CENTER,
         &ellipsize_end(p, &redirect_text, text(10.6), c.width() - 44.0),
         text(10.6),
@@ -664,7 +599,7 @@ fn setup_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) {
     );
 
     // Save button + status.
-    let save_rect = Rect::from_min_size(Pos2::new(inner_left, c.top() + 178.0), vec2(168.0, 34.0));
+    let save_rect = Rect::from_min_size(Pos2::new(inner_left, c.top() + 166.0), vec2(168.0, 34.0));
     let save = Button::new("account_setup_save", "Сохранить")
         .icon(Icon::Check)
         .variant(ButtonVariant::Primary)

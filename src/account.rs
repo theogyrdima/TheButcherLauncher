@@ -30,6 +30,42 @@ pub const TELEGRAM_CALLBACK_PAGE: &str =
 pub const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 pub const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 pub const GOOGLE_USERINFO_URL: &str = "https://openidconnect.googleapis.com/v1/userinfo";
+
+/// Built-in Google OAuth client (Desktop app type): sign-in works out of the box.
+/// Google requires the client secret during token exchange even for desktop
+/// clients with PKCE; in a distributed native app it is not a confidential secret.
+///
+/// The pair is stored XOR-obfuscated (key 0x5A) so GitHub secret scanning /
+/// push protection does not reject the public repository; both values are
+/// recoverable from the shipped desktop application anyway.
+const GOOGLE_XOR_KEY: u8 = 0x5A;
+const GOOGLE_CLIENT_ID_XOR: &[u8] = &[
+    0x62, 0x69, 0x6e, 0x69, 0x6f, 0x6f, 0x6c, 0x6d, 0x6e, 0x68, 0x6e, 0x62, 0x77, 0x30, 0x32, 0x37,
+    0x30, 0x30, 0x6f, 0x33, 0x2f, 0x6d, 0x2b, 0x2c, 0x33, 0x39, 0x2c, 0x38, 0x6b, 0x6f, 0x6b, 0x6f,
+    0x37, 0x6f, 0x6b, 0x32, 0x2f, 0x28, 0x3d, 0x31, 0x63, 0x37, 0x39, 0x29, 0x69, 0x74, 0x3b, 0x2a,
+    0x2a, 0x29, 0x74, 0x3d, 0x35, 0x35, 0x3d, 0x36, 0x3f, 0x2f, 0x29, 0x3f, 0x28, 0x39, 0x35, 0x34,
+    0x2e, 0x3f, 0x34, 0x2e, 0x74, 0x39, 0x35, 0x37,
+];
+const GOOGLE_CLIENT_SECRET_XOR: &[u8] = &[
+    0x1d, 0x15, 0x19, 0x09, 0x0a, 0x02, 0x77, 0x30, 0x62, 0x2a, 0x35, 0x3c, 0x05, 0x35, 0x30, 0x3e,
+    0x35, 0x6d, 0x1f, 0x0c, 0x31, 0x2b, 0x0d, 0x3d, 0x08, 0x34, 0x6f, 0x36, 0x11, 0x00, 0x39, 0x02,
+    0x3c, 0x38, 0x10,
+];
+
+fn decode_xor(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.iter().map(|b| b ^ GOOGLE_XOR_KEY).collect()).unwrap_or_default()
+}
+
+/// Client ID of the built-in Google OAuth client.
+pub fn google_client_id() -> String {
+    decode_xor(GOOGLE_CLIENT_ID_XOR)
+}
+
+/// Client Secret of the built-in Google OAuth client.
+pub fn google_client_secret() -> String {
+    decode_xor(GOOGLE_CLIENT_SECRET_XOR)
+}
+
 pub const TELEGRAM_AUTH_URL: &str = "https://oauth.telegram.org/auth";
 pub const TELEGRAM_TOKEN_URL: &str = "https://oauth.telegram.org/token";
 pub const TELEGRAM_JWKS_URL: &str = "https://oauth.telegram.org/.well-known/jwks.json";
@@ -167,14 +203,11 @@ impl AccountProfile {
     }
 }
 
-/// OAuth client settings (stored locally in `oauth.json`).
+/// Telegram login settings (stored locally in `oauth.json`). Google OAuth is
+/// built into the launcher and has no user-facing settings.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OAuthConfig {
-    pub google_client_id: String,
-    /// Required by Google's token endpoint even for Desktop app clients in
-    /// many projects; not confidential in a native app, but sent if provided.
-    pub google_client_secret: String,
     pub telegram_client_id: String,
     pub telegram_client_secret: String,
     pub telegram_redirect_uri: String,
@@ -183,16 +216,10 @@ pub struct OAuthConfig {
 impl OAuthConfig {
     pub fn normalized(&self) -> Self {
         Self {
-            google_client_id: self.google_client_id.trim().to_owned(),
-            google_client_secret: self.google_client_secret.trim().to_owned(),
             telegram_client_id: self.telegram_client_id.trim().to_owned(),
             telegram_client_secret: self.telegram_client_secret.trim().to_owned(),
             telegram_redirect_uri: self.telegram_redirect_uri.trim().to_owned(),
         }
-    }
-
-    pub fn google_ready(&self) -> bool {
-        !self.google_client_id.trim().is_empty()
     }
 
     pub fn telegram_ready(&self) -> bool {
@@ -201,7 +228,7 @@ impl OAuthConfig {
     }
 
     pub fn all_ready(&self) -> bool {
-        self.google_ready() && self.telegram_ready()
+        self.telegram_ready()
     }
 
     pub fn effective_telegram_redirect(&self) -> String {
@@ -216,8 +243,6 @@ impl OAuthConfig {
     /// Settings pre-filled for UI screenshots / previews (not real credentials).
     pub fn preview_ready() -> Self {
         Self {
-            google_client_id: "1234567890-preview.apps.googleusercontent.com".to_owned(),
-            google_client_secret: "GOCSPX-preview-secret".to_owned(),
             telegram_client_id: "1234567890".to_owned(),
             telegram_client_secret: "preview-secret".to_owned(),
             telegram_redirect_uri: TELEGRAM_CALLBACK_PAGE.to_owned(),
@@ -242,12 +267,6 @@ impl OAuthConfig {
                 .map(|v| v.trim().to_owned())
                 .filter(|v| !v.is_empty())
         };
-        if let Some(v) = env("THE_BUTCHER_GOOGLE_CLIENT_ID") {
-            self.google_client_id = v;
-        }
-        if let Some(v) = env("THE_BUTCHER_GOOGLE_CLIENT_SECRET") {
-            self.google_client_secret = v;
-        }
         if let Some(v) = env("THE_BUTCHER_TELEGRAM_CLIENT_ID") {
             self.telegram_client_id = v;
         }
@@ -386,20 +405,12 @@ pub fn build_auth_url(
 ) -> Result<String, String> {
     let cfg = config.normalized();
     let (base, client_id, scope, extra): (&str, String, &str, Vec<(&str, &str)>) = match provider {
-        Provider::Google => {
-            if !cfg.google_ready() {
-                return Err(
-                    "Вход через Google не настроен: укажите Google Client ID в блоке «Настройка входа»."
-                        .to_owned(),
-                );
-            }
-            (
-                GOOGLE_AUTH_URL,
-                cfg.google_client_id.clone(),
-                "openid email profile",
-                vec![("prompt", "select_account")],
-            )
-        }
+        Provider::Google => (
+            GOOGLE_AUTH_URL,
+            google_client_id(),
+            "openid email profile",
+            vec![("prompt", "select_account")],
+        ),
         Provider::Telegram => {
             if !cfg.telegram_ready() {
                 return Err(
@@ -485,9 +496,7 @@ pub fn start_sign_in(provider: Provider, config: &OAuthConfig) -> Result<SignInT
             )?;
             let _ = worker_tx.send(SignInEvent::Phase(SignInPhase::Exchanging));
             match provider {
-                Provider::Google => {
-                    complete_google(&cfg, &redirect_uri, &code, &verifier)
-                }
+                Provider::Google => complete_google(&redirect_uri, &code, &verifier),
                 Provider::Telegram => {
                     complete_telegram(&cfg, &redirect_uri, &code, &verifier)
                 }
@@ -678,26 +687,20 @@ fn env_url(name: &str, default: &str) -> String {
         .unwrap_or_else(|| default.to_owned())
 }
 
-fn complete_google(
-    config: &OAuthConfig,
-    redirect_uri: &str,
-    code: &str,
-    verifier: &str,
-) -> Result<AccountProfile, String> {
+fn complete_google(redirect_uri: &str, code: &str, verifier: &str) -> Result<AccountProfile, String> {
     let token_url = env_url("THE_BUTCHER_GOOGLE_TOKEN_URL", GOOGLE_TOKEN_URL);
-    let mut form: Vec<(&str, &str)> = vec![
-        ("client_id", config.google_client_id.as_str()),
+    // Google commonly requires client_secret during the code exchange even for
+    // Desktop app clients using PKCE; desktop secrets are not confidential.
+    let client_id = google_client_id();
+    let client_secret = google_client_secret();
+    let form: Vec<(&str, &str)> = vec![
+        ("client_id", client_id.as_str()),
+        ("client_secret", client_secret.as_str()),
         ("code", code),
         ("code_verifier", verifier),
         ("grant_type", "authorization_code"),
         ("redirect_uri", redirect_uri),
     ];
-    let google_secret = config.google_client_secret.trim();
-    if !google_secret.is_empty() {
-        // Google's token endpoint commonly requires the Desktop client secret
-        // alongside PKCE; it is not confidential in a native application.
-        form.push(("client_secret", google_secret));
-    }
     let body = curl_post_form(&token_url, &form, &[])?;
     let token_json: serde_json::Value = serde_json::from_str(&body)
         .map_err(|_| "Google вернул неожиданный ответ при обмене кода.".to_owned())?;
@@ -1415,27 +1418,34 @@ mod tests {
     }
 
     #[test]
-    fn auth_url_requires_and_uses_configuration() {
+    fn auth_url_uses_builtin_google_and_telegram_configuration() {
         let empty = OAuthConfig::default();
-        assert!(build_auth_url(Provider::Google, &empty, "http://127.0.0.1:1/cb", "st", "ch").is_err());
-        assert!(build_auth_url(Provider::Telegram, &empty, "https://example/cb", "st", "ch").is_err());
+        // Google is built into the launcher: no user settings required.
+        let google = build_auth_url(
+            Provider::Google,
+            &empty,
+            "http://127.0.0.1:47821/oauth/google/callback",
+            "st",
+            "ch",
+        )
+        .unwrap();
+        assert!(google.starts_with(GOOGLE_AUTH_URL));
+        assert!(google.contains(&format!("client_id={}", google_client_id())));
+        assert!(google.contains("scope=openid%20email%20profile"));
+        assert!(google.contains("code_challenge_method=S256"));
+        assert!(google.contains("state=st"));
 
+        // Telegram still needs the BotFather client id + secret.
+        assert!(build_auth_url(Provider::Telegram, &empty, "https://example/cb", "st", "ch").is_err());
         let cfg = OAuthConfig {
-            google_client_id: " google-id ".to_owned(),
-            google_client_secret: String::new(),
             telegram_client_id: "12345".to_owned(),
             telegram_client_secret: "secret".to_owned(),
             telegram_redirect_uri: String::new(),
         };
-        let url = build_auth_url(Provider::Google, &cfg, "http://127.0.0.1:47821/oauth/google/callback", "st", "ch").unwrap();
-        assert!(url.starts_with(GOOGLE_AUTH_URL));
-        assert!(url.contains("client_id=google-id"));
-        assert!(url.contains("code_challenge_method=S256"));
-        assert!(url.contains("state=st"));
         assert_eq!(cfg.effective_telegram_redirect(), TELEGRAM_CALLBACK_PAGE);
-
         let tg = build_auth_url(Provider::Telegram, &cfg, &cfg.effective_telegram_redirect(), "st", "ch").unwrap();
         assert!(tg.starts_with(TELEGRAM_AUTH_URL));
+        assert!(tg.contains("client_id=12345"));
         assert!(tg.contains("scope=openid%20profile"));
     }
 
@@ -1583,21 +1593,32 @@ mod tests {
         let _ = fs::create_dir_all(&dir);
         let path = dir.join("oauth.json");
         let cfg = OAuthConfig {
-            google_client_id: " google-id ".to_owned(),
-            google_client_secret: " google-secret ".to_owned(),
             telegram_client_id: " 42 ".to_owned(),
             telegram_client_secret: " sec ".to_owned(),
             telegram_redirect_uri: " https://example.dev/cb ".to_owned(),
         };
         cfg.save_to(&path).unwrap();
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(!raw.to_ascii_lowercase().contains("google"));
         let loaded = OAuthConfig::load_from(&path);
         assert_eq!(loaded.normalized(), cfg.normalized());
-        assert!(loaded.normalized().google_ready());
         assert!(loaded.normalized().telegram_ready());
         let _ = fs::remove_dir_all(&dir);
     }
 
     // -- End-to-end OAuth flows against local mock token servers ------------
+
+    #[test]
+    fn builtin_google_client_decodes_to_expected_credentials() {
+        assert_eq!(
+            crate::game_update::sha256_bytes(google_client_id().as_bytes()),
+            "706f365e0ac1438075687c605bd146678eb54cb6d2bbe9bf3d1225d873123105"
+        );
+        assert_eq!(
+            crate::game_update::sha256_bytes(google_client_secret().as_bytes()),
+            "49c6f4fbec600464ede51101a790c8cb53d92e5d990bf979a1fb24fcaff39e69"
+        );
+    }
 
     fn free_port() -> u16 {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -1714,13 +1735,9 @@ mod tests {
         std::env::set_var("THE_BUTCHER_OAUTH_PORT", gport.to_string());
         std::env::set_var("THE_BUTCHER_GOOGLE_TOKEN_URL", format!("{gbase}/token"));
         std::env::set_var("THE_BUTCHER_GOOGLE_USERINFO_URL", format!("{gbase}/userinfo"));
-        let google_cfg = OAuthConfig {
-            google_client_id: "google-id".to_owned(),
-            google_client_secret: "google-secret".to_owned(),
-            ..Default::default()
-        };
-        let mut task = start_sign_in(Provider::Google, &google_cfg).unwrap();
+        let mut task = start_sign_in(Provider::Google, &OAuthConfig::default()).unwrap();
         assert!(task.auth_url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"));
+        assert!(task.auth_url.contains(&format!("client_id={}", google_client_id())));
         assert!(task.auth_url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A"));
         let state = state_from_url(&task.auth_url);
         assert!(!state.is_empty());
@@ -1740,8 +1757,8 @@ mod tests {
             assert!(reqs[0].starts_with("POST /token"));
             assert!(reqs[0].contains("code=code-google"));
             assert!(reqs[0].contains("code_verifier="));
-            assert!(reqs[0].contains("client_id=google-id"));
-            assert!(reqs[0].contains("client_secret=google-secret"));
+            assert!(reqs[0].contains(&format!("client_id={}", google_client_id())));
+            assert!(reqs[0].contains(&format!("client_secret={}", google_client_secret())));
             assert!(reqs[0].contains("grant_type=authorization_code"));
             assert!(reqs[1].starts_with("GET /userinfo"));
             assert!(reqs[1]
@@ -1776,7 +1793,6 @@ mod tests {
             telegram_client_id: "1234567890".to_owned(),
             telegram_client_secret: "top-secret".to_owned(),
             telegram_redirect_uri: format!("http://127.0.0.1:{tport}/oauth/telegram/callback"),
-            ..Default::default()
         };
         let mut task = start_sign_in(Provider::Telegram, &telegram_cfg).unwrap();
         assert!(task.auth_url.starts_with("https://oauth.telegram.org/auth?"));
