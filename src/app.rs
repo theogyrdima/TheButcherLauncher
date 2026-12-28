@@ -1,8 +1,8 @@
 //! TheButcherLauncher — application state, launching, animations, Discord RPC sync.
 
 use crate::account::{self, AccountProfile, OAuthConfig, Provider, SignInEvent, SignInTask};
+use crate::cloud;
 use crate::discord::{DiscordRpc, DiscordState, Presence};
-use crate::firebase;
 use crate::game_backup;
 use crate::game_update;
 use crate::fx::{self, ease_out_cubic, Ripple, Spark};
@@ -260,38 +260,39 @@ pub struct DownloadTask {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AccountAuxTab {
-    Progress,
-    Telegram,
+pub enum ProgressOp {
+    /// Automatic two-way sync: decides by timestamps/content whether to upload or download.
+    AutoLink,
+    /// Local progress just changed (game exit): upload it to the account.
+    Upload,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProgressOp {
-    /// After sign-in: download cloud progress if it exists, otherwise upload local.
-    AutoLink,
-    Upload,
-    Download,
+pub enum SyncDisplay {
+    Uploaded,
+    Downloaded,
+    InSync,
 }
 
 #[derive(Clone, Debug)]
 pub enum ProgressState {
     Idle,
     Busy(ProgressOp),
-    Synced { at: i64, uploaded: bool },
+    Synced { at: i64, kind: SyncDisplay },
     Error(String),
 }
 
 pub enum SyncResultKind {
     Uploaded { at: i64 },
     Downloaded { at: i64 },
+    InSync { at: i64 },
     Empty,
-    NoCloud,
 }
 
 pub struct ProgressOutcome {
-    pub uid: String,
-    pub refresh_token: String,
+    pub profile: AccountProfile,
     pub result: Result<SyncResultKind, String>,
+    pub synced_settings: Option<cloud::SyncedSettings>,
 }
 
 pub struct LauncherApp {
@@ -387,12 +388,10 @@ pub struct LauncherApp {
     pub account_error: Option<String>,
     pub sign_in: Option<SignInTask>,
     pub account_preview: bool,
-    pub account_editing: bool,
-    pub account_name_input: String,
-    pub account_aux_tab: AccountAuxTab,
     pub progress_state: ProgressState,
     pub progress_rx: Option<Receiver<Result<ProgressOutcome, String>>>,
     pub progress_owner: String,
+    pub was_focused: bool,
 }
 
 impl LauncherApp {
@@ -436,25 +435,13 @@ impl LauncherApp {
             let mut profile = None;
             let mut task = None;
             match preview_kind.as_str() {
-                "signed_in_google" => {
+                "signed_in" | "signed_in_google" | "signed_in_telegram" => {
                     cfg = OAuthConfig::preview_ready();
-                    profile = Some(AccountProfile::preview_google());
+                    profile = Some(AccountProfile::preview_thebutcher());
                 }
-                "editing_google" => {
+                "waiting" | "waiting_google" | "waiting_telegram" => {
                     cfg = OAuthConfig::preview_ready();
-                    profile = Some(AccountProfile::preview_google());
-                }
-                "signed_in_telegram" => {
-                    cfg = OAuthConfig::preview_ready();
-                    profile = Some(AccountProfile::preview_telegram());
-                }
-                "waiting_google" => {
-                    cfg = OAuthConfig::preview_ready();
-                    task = Some(SignInTask::preview(Provider::Google));
-                }
-                "waiting_telegram" => {
-                    cfg = OAuthConfig::preview_ready();
-                    task = Some(SignInTask::preview(Provider::Telegram));
+                    task = Some(SignInTask::preview(Provider::TheButcherId));
                 }
                 "ready" => {
                     cfg = OAuthConfig::preview_ready();
@@ -573,12 +560,10 @@ impl LauncherApp {
             account_error: None,
             sign_in,
             account_preview,
-            account_editing: false,
-            account_name_input: String::new(),
-            account_aux_tab: AccountAuxTab::Progress,
             progress_state: ProgressState::Idle,
             progress_rx: None,
             progress_owner: String::new(),
+            was_focused: false,
 
             screenshot: opts.screenshot.map(|path| ScreenshotJob {
                 path,
@@ -591,15 +576,12 @@ impl LauncherApp {
 
         if matches!(
             preview_kind.as_str(),
-            "signed_in_google" | "signed_in_telegram" | "editing_google"
+            "signed_in" | "signed_in_google" | "signed_in_telegram"
         ) {
             app.progress_state = ProgressState::Synced {
                 at: 1_798_400_000,
-                uploaded: true,
+                kind: SyncDisplay::Uploaded,
             };
-        }
-        if preview_kind == "editing_google" {
-            app.begin_account_name_edit();
         }
 
         if demo_mode == DemoMode::Running {
@@ -650,6 +632,11 @@ impl LauncherApp {
         if std::env::var_os("THE_BUTCHER_FX_PREVIEW").is_some() {
             let c = hero_primary_button_rect().center();
             app.spawn_launch_effect(c);
+        }
+        // Pull the fresh TheButcherID profile (name, @username, avatar) and
+        // automatically reconcile cloud/local progress and settings on startup.
+        if app.account.is_some() && !app.account_preview && !shot_mode {
+            app.start_progress_sync(ProgressOp::AutoLink, &cc.egui_ctx);
         }
         app.kick_backup();
         app
@@ -716,6 +703,14 @@ impl LauncherApp {
         self.page_dir = if page.index() > self.page.index() { 1.0 } else { -1.0 };
         self.page = page;
         self.page_anim = 0.0;
+        if page == Page::Account
+            && self.account.is_some()
+            && self.sign_in.is_none()
+            && !self.account_preview
+        {
+            // Refresh name/@username/avatar and decide automatically what to sync.
+            self.start_progress_sync(ProgressOp::AutoLink, ctx);
+        }
         ctx.request_repaint();
     }
 
@@ -1552,10 +1547,7 @@ $s.Save()
                 let provider = profile.provider.title();
                 self.account = Some(profile);
                 self.account_error = None;
-                self.account_editing = false;
-                self.account_name_input.clear();
                 self.account_setup_saved = false;
-                self.account_aux_tab = AccountAuxTab::Progress;
                 self.progress_state = ProgressState::Idle;
                 self.progress_rx = None;
                 self.progress_owner.clear();
@@ -1565,6 +1557,26 @@ $s.Save()
             Err(err) => {
                 self.account_error = Some(err.clone());
                 self.toast(ToastKind::Error, err);
+            }
+        }
+    }
+
+    /// Единый вход: открывает браузер с TheButcherID; после подтверждения
+    /// лаунчер получает профиль и токены для облачной синхронизации.
+    pub fn start_thebutcher_sign_in(&mut self, _ctx: &Context) {
+        if self.sign_in.is_some() {
+            return;
+        }
+        self.account_error = None;
+        self.progress_rx = None;
+        self.progress_state = ProgressState::Idle;
+        self.progress_owner.clear();
+        match account::start_thebutcher_sign_in() {
+            Ok(task) => {
+                self.sign_in = Some(task);
+            }
+            Err(err) => {
+                self.account_error = Some(err);
             }
         }
     }
@@ -1615,14 +1627,14 @@ $s.Save()
 
     pub fn sign_out_account(&mut self) {
         if !self.account_preview {
+            if let Some(profile) = self.account.as_ref() {
+                account::revoke_on_sign_out(profile);
+            }
             account::clear_profile();
         }
         self.account = None;
         self.account_error = None;
-        self.account_editing = false;
-        self.account_name_input.clear();
         self.account_setup_saved = false;
-        self.account_aux_tab = AccountAuxTab::Progress;
         self.progress_state = ProgressState::Idle;
         self.progress_rx = None;
         self.progress_owner.clear();
@@ -1630,7 +1642,7 @@ $s.Save()
     }
 
     // -----------------------------------------------------------------------
-    // Account progress sync (Firebase Auth + Cloud Firestore)
+    // Account progress & profile sync (TheButcherID cloud)
     // -----------------------------------------------------------------------
 
     pub fn start_progress_sync(&mut self, op: ProgressOp, ctx: &Context) {
@@ -1643,14 +1655,21 @@ $s.Save()
         let Some(profile) = self.account.clone() else {
             return;
         };
-        let owner = format!("{}:{}", firebase::provider_key(profile.provider), profile.id);
+        let settings_ts = std::fs::metadata(&self.settings_path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let owner = profile.id.clone();
+        let settings_snapshot = self.settings.clone();
         self.progress_state = ProgressState::Busy(op);
         let (tx, rx) = mpsc::channel();
         self.progress_rx = Some(rx);
         self.progress_owner = owner;
         let ctx_bg = ctx.clone();
         std::thread::spawn(move || {
-            let outcome = run_progress_sync(profile, op);
+            let outcome = run_progress_sync(profile, op, settings_snapshot, settings_ts);
             let _ = tx.send(outcome);
             ctx_bg.request_repaint();
         });
@@ -1664,7 +1683,7 @@ $s.Save()
             Ok(value) => Some(value),
             Err(mpsc::TryRecvError::Empty) => None,
             Err(mpsc::TryRecvError::Disconnected) => Some(Err(
-                "Синхронизация прогресса неожиданно прервалась.".to_owned(),
+                "Синхронизация с TheButcherID неожиданно прервалась.".to_owned(),
             )),
         };
         let Some(result) = received else {
@@ -1675,7 +1694,7 @@ $s.Save()
         let same_account = self
             .account
             .as_ref()
-            .map(|p| format!("{}:{}", firebase::provider_key(p.provider), p.id) == owner)
+            .map(|p| p.id == owner)
             .unwrap_or(false);
         if !same_account {
             return;
@@ -1684,14 +1703,19 @@ $s.Save()
             Ok(outcome) => {
                 let mut save_error: Option<String> = None;
                 if let Some(profile) = self.account.as_mut() {
-                    let changed = profile.firebase_uid != outcome.uid
-                        || profile.firebase_refresh != outcome.refresh_token;
-                    profile.firebase_uid = outcome.uid;
-                    profile.firebase_refresh = outcome.refresh_token;
-                    if changed {
+                    let changed = profile.access_token != outcome.profile.access_token
+                        || profile.refresh_token != outcome.profile.refresh_token
+                        || profile.access_expires_at != outcome.profile.access_expires_at
+                        || profile.name != outcome.profile.name
+                        || profile.username != outcome.profile.username
+                        || profile.email != outcome.profile.email
+                        || profile.avatar_gradient != outcome.profile.avatar_gradient
+                        || profile.linked_providers != outcome.profile.linked_providers;
+                    *profile = outcome.profile;
+                    if changed && !self.account_preview {
                         if let Err(err) = account::save_profile(profile) {
                             save_error = Some(format!(
-                                "Не удалось сохранить сессию Firebase: {err}"
+                                "Не удалось сохранить профиль TheButcherID: {err}"
                             ));
                         }
                     }
@@ -1699,30 +1723,41 @@ $s.Save()
                 if let Some(err) = save_error {
                     self.toast(ToastKind::Error, err);
                 }
+                let succeeded = outcome.result.is_ok();
+                if let Some(synced) = outcome.synced_settings {
+                    if succeeded {
+                        self.apply_cloud_settings(&synced);
+                    }
+                }
                 match outcome.result {
                     Ok(SyncResultKind::Uploaded { at }) => {
-                        self.progress_state = ProgressState::Synced { at, uploaded: true };
-                        self.toast(ToastKind::Success, "Прогресс сохранён в аккаунт".to_owned());
-                    }
-                    Ok(SyncResultKind::Downloaded { at }) => {
-                        self.progress_state = ProgressState::Synced { at, uploaded: false };
+                        self.progress_state = ProgressState::Synced {
+                            at,
+                            kind: SyncDisplay::Uploaded,
+                        };
                         self.toast(
                             ToastKind::Success,
-                            "Прогресс загружен из аккаунта".to_owned(),
+                            "Прогресс сохранён в аккаунт TheButcherID".to_owned(),
                         );
+                    }
+                    Ok(SyncResultKind::Downloaded { at }) => {
+                        self.progress_state = ProgressState::Synced {
+                            at,
+                            kind: SyncDisplay::Downloaded,
+                        };
+                        self.toast(
+                            ToastKind::Success,
+                            "Прогресс загружен из аккаунта TheButcherID".to_owned(),
+                        );
+                    }
+                    Ok(SyncResultKind::InSync { at }) => {
+                        self.progress_state = ProgressState::Synced {
+                            at,
+                            kind: SyncDisplay::InSync,
+                        };
                     }
                     Ok(SyncResultKind::Empty) => {
                         self.progress_state = ProgressState::Idle;
-                        self.toast(
-                            ToastKind::Info,
-                            "Прогресс пока не найден — запустите игру, он сохранится автоматически."
-                                .to_owned(),
-                        );
-                    }
-                    Ok(SyncResultKind::NoCloud) => {
-                        let msg = "В аккаунте пока нет сохранённого прогресса.".to_owned();
-                        self.progress_state = ProgressState::Error(msg.clone());
-                        self.toast(ToastKind::Info, msg);
                     }
                     Err(err) => {
                         self.progress_state = ProgressState::Error(err.clone());
@@ -1737,44 +1772,39 @@ $s.Save()
         }
     }
 
-    pub fn begin_account_name_edit(&mut self) {
-        let Some(profile) = &self.account else {
-            return;
-        };
-        self.account_name_input = profile.display_name();
-        self.account_editing = true;
-        self.account_error = None;
-    }
-
-    pub fn cancel_account_name_edit(&mut self) {
-        self.account_editing = false;
-        self.account_name_input.clear();
-        self.account_error = None;
-    }
-
-    pub fn save_account_name(&mut self) {
-        let name = self.account_name_input.trim().to_owned();
-        if name.is_empty() {
-            self.account_error = Some("Имя не может быть пустым.".to_owned());
+    /// Applies portable launcher preferences received from the TheButcherID
+    /// account. `game_path` stays local and is never overwritten.
+    fn apply_cloud_settings(&mut self, synced: &cloud::SyncedSettings) {
+        if self.screenshot.is_some() {
             return;
         }
-        let Some(profile) = self.account.as_mut() else {
-            return;
-        };
-        profile.name = name;
-        if !self.account_preview {
-            if let Err(err) = account::save_profile(profile) {
-                self.toast(
-                    ToastKind::Error,
-                    format!("Не удалось сохранить имя профиля: {err}"),
-                );
-                return;
+        if synced.apply_to(&mut self.settings) {
+            self.launch_args_error = settings::split_args(&self.settings.launch_args).err();
+            self.settings_dirty = false;
+            match self.settings.save(&self.settings_path) {
+                Ok(()) => {
+                    self.last_saved_at = Some(Instant::now());
+                    self.save_error = None;
+                }
+                Err(err) => {
+                    let msg = err.to_string();
+                    self.save_error = Some(msg.clone());
+                    self.toast(
+                        ToastKind::Error,
+                        format!("Не удалось сохранить настройки из аккаунта: {msg}"),
+                    );
+                }
             }
         }
-        self.account_editing = false;
-        self.account_name_input.clear();
-        self.account_error = None;
-        self.toast(ToastKind::Success, "Имя профиля сохранено".to_owned());
+    }
+
+    /// Opens the TheButcherID website profile editor in the default browser.
+    pub fn open_profile_editor(&mut self) {
+        if let Err(err) = account::open_browser(&account::thebutcherid_profile_url()) {
+            let msg = format!("Не удалось открыть сайт TheButcherID: {err}");
+            self.account_error = Some(msg.clone());
+            self.toast(ToastKind::Error, msg);
+        }
     }
 
     pub fn save_account_setup(&mut self) {
@@ -1856,19 +1886,25 @@ $s.Save()
             self.pointer_smooth += (pos.to_vec2() - self.pointer_smooth) * k;
         }
 
-        let hero = hero_rect();
         let target = if let Some(pos) = self.pointer {
-            if hero.contains(pos) {
-                let rel = (pos - hero.center()) / vec2(hero.width() * 0.5, hero.height() * 0.5);
-                vec2(rel.x.clamp(-1.0, 1.0), rel.y.clamp(-1.0, 1.0))
-            } else {
-                Vec2::ZERO
-            }
+            vec2(
+                ((pos.x - WIN_W * 0.5) / (WIN_W * 0.5)).clamp(-1.0, 1.0),
+                ((pos.y - WIN_H * 0.5) / (WIN_H * 0.5)).clamp(-1.0, 1.0),
+            )
         } else {
             Vec2::ZERO
         };
-        let kp = 1.0 - (-self.dt * 5.0).exp();
+        let kp = 1.0 - (-self.dt * 4.2).exp();
         self.hero_parallax += (target - self.hero_parallax) * kp;
+        if let Ok(spec) = std::env::var("THE_BUTCHER_PARALLAX_PREVIEW") {
+            let parts: Vec<f32> = spec
+                .split(',')
+                .filter_map(|part| part.trim().parse::<f32>().ok())
+                .collect();
+            if parts.len() == 2 {
+                self.hero_parallax = vec2(parts[0], parts[1]);
+            }
+        }
 
         self.flash *= (-self.dt * 2.0).exp();
         self.launch_flash *= (-self.dt * 7.0).exp();
@@ -2069,6 +2105,20 @@ impl eframe::App for LauncherApp {
         self.poll_account(ctx);
         self.poll_progress();
 
+        // Returning from the browser after editing the profile on TheButcherID:
+        // refresh avatar/name/@username and reconcile the cloud automatically.
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
+        let gained_focus = focused && !self.was_focused;
+        self.was_focused = focused;
+        if gained_focus
+            && self.page == Page::Account
+            && self.account.is_some()
+            && self.sign_in.is_none()
+            && !self.account_preview
+        {
+            self.start_progress_sync(ProgressOp::AutoLink, ctx);
+        }
+
         let full = Rect::from_min_size(Pos2::ZERO, vec2(WIN_W, WIN_H));
         let main = main_area();
         let page = self.page;
@@ -2113,12 +2163,18 @@ impl eframe::App for LauncherApp {
                 };
                 if home_t > 0.003 {
                     let a = (home_t.clamp(0.0, 1.0) * 255.0).round() as u8;
-                    p.image(
-                        self.window_tex.id(),
-                        full,
-                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                        Color32::from_white_alpha(a),
-                    );
+                    // Keep the rounded asset corners in static screenshots; in live
+                    // windows the OS region clips the corners of the 3D-warped card.
+                    if self.screenshot.is_some() && self.hero_parallax.length_sq() < 0.0001 {
+                        p.image(
+                            self.window_tex.id(),
+                            full,
+                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                            Color32::from_white_alpha(a),
+                        );
+                    } else {
+                        paint_home_backdrop(&p, &self.window_tex, full, self.hero_parallax, a);
+                    }
                 }
 
                 // Launch flash: a brief pink-white pulse over the backdrop, painted
@@ -2212,70 +2268,221 @@ fn game_dir_of(game_path: &str) -> Option<PathBuf> {
     Some(dir.to_path_buf())
 }
 
-/// Background worker: signs in to Firebase for the account, then performs the
-/// requested progress operation. Returns the refreshed Firebase session even
-/// when the operation itself fails, so the UI can persist new tokens.
+/// Background worker: refreshes the TheButcherID profile (name, @username,
+/// avatar gradient) and syncs MiStrike progress + portable launcher settings.
+/// Returns the refreshed profile (including rotated tokens) even on failure.
 fn run_progress_sync(
-    profile: AccountProfile,
+    mut profile: AccountProfile,
     op: ProgressOp,
+    local_settings: Settings,
+    local_settings_ts: i64,
 ) -> Result<ProgressOutcome, String> {
-    let provider = firebase::provider_key(profile.provider);
-    let session = if !profile.firebase_refresh.trim().is_empty() {
-        match firebase::refresh_session(profile.firebase_refresh.trim()) {
-            Ok(session) => session,
-            Err(_) => firebase::sign_in_account(profile.provider, &profile.id)?,
-        }
-    } else {
-        firebase::sign_in_account(profile.provider, &profile.id)?
-    };
+    // Best-effort profile refresh; data endpoints will report token errors below.
+    let _ = cloud::fetch_client_me(&mut profile);
+    let mut synced_settings: Option<cloud::SyncedSettings> = None;
 
     let result = (|| -> Result<SyncResultKind, String> {
         match op {
-            ProgressOp::AutoLink => {
-                match firebase::download_progress(&session.uid, &session.id_token)? {
-                    Some((bytes, at)) => {
-                        firebase::import_progress(&bytes)?;
-                        Ok(SyncResultKind::Downloaded { at })
-                    }
-                    None => match firebase::export_progress() {
-                        Ok(bytes) => {
-                            let at = firebase::upload_progress(
-                                &session.uid,
-                                &session.id_token,
-                                provider,
-                                &bytes,
-                            )?;
-                            Ok(SyncResultKind::Uploaded { at })
-                        }
-                        Err(_) => Ok(SyncResultKind::Empty),
-                    },
-                }
-            }
+            ProgressOp::AutoLink => auto_sync_cloud(
+                &mut profile,
+                &local_settings,
+                local_settings_ts,
+                &mut synced_settings,
+            ),
             ProgressOp::Upload => {
-                let bytes = firebase::export_progress()?;
-                let at = firebase::upload_progress(
-                    &session.uid,
-                    &session.id_token,
-                    provider,
-                    &bytes,
+                let bytes = cloud::export_progress()?;
+                let payload = cloud::progress_payload(&bytes);
+                cloud::upload_doc(&mut profile, cloud::PROGRESS_KEY, &payload, None)?;
+                let cloud_settings = cloud::SyncedSettings::from_settings(&local_settings);
+                cloud::upload_doc(
+                    &mut profile,
+                    cloud::SETTINGS_KEY,
+                    &cloud_settings.to_value(),
+                    None,
                 )?;
-                Ok(SyncResultKind::Uploaded { at })
-            }
-            ProgressOp::Download => {
-                match firebase::download_progress(&session.uid, &session.id_token)? {
-                    Some((bytes, at)) => {
-                        firebase::import_progress(&bytes)?;
-                        Ok(SyncResultKind::Downloaded { at })
-                    }
-                    None => Ok(SyncResultKind::NoCloud),
-                }
+                Ok(SyncResultKind::Uploaded { at: now_unix() })
             }
         }
     })();
 
     Ok(ProgressOutcome {
-        uid: session.uid,
-        refresh_token: session.refresh_token,
+        profile,
         result,
+        synced_settings,
     })
+}
+
+fn upload_local_progress(
+    profile: &mut AccountProfile,
+    bytes: &[u8],
+    base_version: Option<i64>,
+) -> Result<SyncResultKind, String> {
+    let payload = cloud::progress_payload(bytes);
+    match cloud::upload_doc(profile, cloud::PROGRESS_KEY, &payload, base_version)? {
+        cloud::UploadResult::Saved { .. } => Ok(SyncResultKind::Uploaded { at: now_unix() }),
+        cloud::UploadResult::Conflict { .. } => {
+            // Another device uploaded while we were syncing — take the cloud copy.
+            match cloud::download_doc(profile, cloud::PROGRESS_KEY)? {
+                Some(doc) => {
+                    let bytes = cloud::progress_bytes(&doc.value)?;
+                    cloud::import_progress(&bytes)?;
+                    Ok(SyncResultKind::Downloaded {
+                        at: cloud::downloaded_at(&doc),
+                    })
+                }
+                None => Ok(SyncResultKind::Empty),
+            }
+        }
+    }
+}
+
+/// Automatic two-way reconciliation used at sign-in, startup and whenever the
+/// Account page is opened. No user choice: content hashes detect equality and
+/// timestamps decide which side is newer.
+fn auto_sync_cloud(
+    profile: &mut AccountProfile,
+    local_settings: &Settings,
+    local_settings_ts: i64,
+    synced_settings: &mut Option<cloud::SyncedSettings>,
+) -> Result<SyncResultKind, String> {
+    // ---- Progress: local registry snapshot vs cloud document -----------------
+    let local_progress = cloud::export_progress().ok();
+    let local_progress_ts = cloud::local_progress_timestamp();
+    let cloud_progress = cloud::download_doc(profile, cloud::PROGRESS_KEY)?;
+    let progress_result = match (cloud_progress, local_progress) {
+        (Some(doc), Some(local_bytes)) => {
+            let cloud_bytes = cloud::progress_bytes(&doc.value)?;
+            let cloud_ts = cloud::downloaded_at(&doc);
+            if cloud_bytes == local_bytes {
+                SyncResultKind::InSync { at: cloud_ts }
+            } else if cloud_ts > local_progress_ts {
+                // Cloud copy is newer (for example progress played on another PC).
+                cloud::import_progress(&cloud_bytes)?;
+                SyncResultKind::Downloaded { at: cloud_ts }
+            } else {
+                // Local registry was modified later (game just finished here).
+                upload_local_progress(profile, &local_bytes, Some(doc.version))?
+            }
+        }
+        (Some(doc), None) => {
+            let cloud_bytes = cloud::progress_bytes(&doc.value)?;
+            cloud::import_progress(&cloud_bytes)?;
+            SyncResultKind::Downloaded {
+                at: cloud::downloaded_at(&doc),
+            }
+        }
+        (None, Some(local_bytes)) => upload_local_progress(profile, &local_bytes, Some(0))?,
+        (None, None) => SyncResultKind::Empty,
+    };
+
+    // ---- Portable launcher settings ------------------------------------------
+    let local_cloud_settings = cloud::SyncedSettings::from_settings(local_settings);
+    let local_value = local_cloud_settings.to_value();
+    match cloud::download_doc(profile, cloud::SETTINGS_KEY)? {
+        Some(doc) => {
+            let cloud_synced = cloud::SyncedSettings::from_value(&doc.value);
+            let cloud_value = cloud_synced.to_value();
+            if cloud_value != local_value {
+                if cloud::downloaded_at(&doc) > local_settings_ts {
+                    *synced_settings = Some(cloud_synced);
+                } else {
+                    match cloud::upload_doc(
+                        profile,
+                        cloud::SETTINGS_KEY,
+                        &local_value,
+                        Some(doc.version),
+                    )? {
+                        cloud::UploadResult::Saved { .. } => {}
+                        cloud::UploadResult::Conflict { .. } => {
+                            if let Some(latest) =
+                                cloud::download_doc(profile, cloud::SETTINGS_KEY)?
+                            {
+                                *synced_settings =
+                                    Some(cloud::SyncedSettings::from_value(&latest.value));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        None => {
+            let _ = cloud::upload_doc(
+                profile,
+                cloud::SETTINGS_KEY,
+                &local_value,
+                Some(0),
+            )?;
+        }
+    }
+
+    Ok(progress_result)
+}
+
+/// Paints the Home artwork as a subtle 3D card following the cursor: a
+/// perspective warp (yaw/pitch), opposite parallax shift, slight overscan and
+/// soft directional lighting toward the cursor.
+fn paint_home_backdrop(
+    p: &egui::Painter,
+    tex: &egui::TextureHandle,
+    full: Rect,
+    parallax: Vec2,
+    alpha: u8,
+) {
+    use eframe::egui::epaint::{Mesh, Vertex};
+    if alpha == 0 {
+        return;
+    }
+    let px = parallax.x.clamp(-1.0, 1.0);
+    let py = parallax.y.clamp(-1.0, 1.0);
+    let strength = px.abs().max(py.abs()).clamp(0.0, 1.0);
+    let overscan = 1.0 + 0.11 * strength;
+    let yaw = px.to_radians() * 4.0;
+    let pitch = -py.to_radians() * 3.0;
+    let (sin_y, cos_y) = yaw.sin_cos();
+    let (sin_x, cos_x) = pitch.sin_cos();
+    let center = full.center();
+    let half_w = full.width() * 0.5 * overscan;
+    let half_h = full.height() * 0.5 * overscan;
+    let dist = 1900.0_f32;
+    let shift = vec2(-px * 13.0, -py * 8.0);
+    let cols = 18u32;
+    let rows = 11u32;
+    let mut mesh = Mesh::default();
+    mesh.texture_id = tex.id();
+    for row in 0..=rows {
+        let v = row as f32 / rows as f32;
+        for col in 0..=cols {
+            let u = col as f32 / cols as f32;
+            let x = (u - 0.5) * 2.0 * half_w;
+            let y = (v - 0.5) * 2.0 * half_h;
+            let x1 = x * cos_y;
+            let z1 = -x * sin_y;
+            let y2 = y * cos_x - z1 * sin_x;
+            let z2 = y * sin_x + z1 * cos_x;
+            let f = dist / (dist + z2);
+            let pos = Pos2::new(
+                center.x + shift.x + x1 * f,
+                center.y + shift.y + y2 * f,
+            );
+            let light_dir = (u - 0.5) * 2.0 * px + (v - 0.5) * 2.0 * py;
+            let shade = (250.0 + 7.0 * light_dir).clamp(230.0, 255.0) as u8;
+            mesh.vertices.push(Vertex {
+                pos,
+                uv: Pos2::new(u, v),
+                color: Color32::from_rgba_unmultiplied(shade, shade, shade, alpha),
+            });
+        }
+    }
+    let stride = cols + 1;
+    for row in 0..rows {
+        for col in 0..cols {
+            let i = row * stride + col;
+            let a = i as u32;
+            let b = a + 1;
+            let c = a + stride;
+            let d = c + 1;
+            mesh.indices.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
+    p.add(egui::Shape::mesh(mesh));
 }

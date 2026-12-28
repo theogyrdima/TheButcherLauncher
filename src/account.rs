@@ -71,6 +71,58 @@ pub const TELEGRAM_TOKEN_URL: &str = "https://oauth.telegram.org/token";
 pub const TELEGRAM_JWKS_URL: &str = "https://oauth.telegram.org/.well-known/jwks.json";
 pub const TELEGRAM_ISSUER: &str = "https://oauth.telegram.org";
 
+/// TheButcherID — единый OAuth 2.0-провайдер и облачное хранилище лаунчера.
+/// Базовый адрес можно переопределить переменной окружения THE_BUTCHERID_URL
+/// (например, при локальной разработке или на своём домене).
+pub const THEBUTCHERID_CLIENT_ID: &str = "thebutcher-launcher";
+pub const THEBUTCHERID_DEFAULT_URL: &str = "https://thebutcherid.thebutcherid.workers.dev";
+
+pub fn thebutcherid_base_url() -> String {
+    std::env::var("THE_BUTCHERID_URL")
+        .ok()
+        .map(|v| v.trim().trim_end_matches('/').to_owned())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| THEBUTCHERID_DEFAULT_URL.to_owned())
+}
+
+pub fn thebutcherid_redirect_uri(port: u16) -> String {
+    format!("http://127.0.0.1:{port}/oauth/thebutcherid/callback")
+}
+
+/// TheButcherID website page for editing the profile (name, username, avatar).
+pub fn thebutcherid_profile_url() -> String {
+    format!("{}/app/profile", thebutcherid_base_url())
+}
+
+pub fn build_thebutcherid_auth_url(
+    base_url: &str,
+    redirect_uri: &str,
+    state: &str,
+    code_challenge: &str,
+) -> String {
+    let params: [(&str, &str); 7] = [
+        ("response_type", "code"),
+        ("client_id", THEBUTCHERID_CLIENT_ID),
+        ("redirect_uri", redirect_uri),
+        ("scope", "profile data"),
+        ("state", state),
+        ("code_challenge", code_challenge),
+        ("code_challenge_method", "S256"),
+    ];
+    let query = params
+        .iter()
+        .map(|(key, value)| {
+            format!(
+                "{}={}",
+                crate::game_update::url_encode(key),
+                crate::game_update::url_encode(value)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("&");
+    format!("{}/oauth/authorize?{query}", base_url.trim_end_matches('/'))
+}
+
 // ---------------------------------------------------------------------------
 // Data types
 // ---------------------------------------------------------------------------
@@ -80,6 +132,8 @@ pub const TELEGRAM_ISSUER: &str = "https://oauth.telegram.org";
 pub enum Provider {
     Google,
     Telegram,
+    #[serde(rename = "thebutcherid")]
+    TheButcherId,
 }
 
 impl Provider {
@@ -87,9 +141,9 @@ impl Provider {
         match self {
             Provider::Google => "Google",
             Provider::Telegram => "Telegram",
+            Provider::TheButcherId => "TheButcherID",
         }
     }
-
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -106,11 +160,28 @@ pub struct AccountProfile {
     pub phone: String,
     #[serde(default)]
     pub picture: String,
+    /// TheButcherID avatar gradient index 0..5 (also used for the initials avatar).
+    #[serde(default)]
+    pub avatar_gradient: i64,
     pub signed_in_at: i64,
+    /// Legacy Firebase fields kept for backward-compatible deserialisation.
     #[serde(default)]
     pub firebase_uid: String,
     #[serde(default)]
     pub firebase_refresh: String,
+    /// TheButcherID account id (same as `id` for profiles signed in through TheButcherID).
+    #[serde(default)]
+    pub thebutcher_id: String,
+    /// OAuth tokens issued by TheButcherID (stored locally in account.json).
+    #[serde(default)]
+    pub access_token: String,
+    #[serde(default)]
+    pub refresh_token: String,
+    #[serde(default)]
+    pub access_expires_at: i64,
+    /// Sign-in providers linked to the TheButcherID account ("google", "telegram").
+    #[serde(default)]
+    pub linked_providers: Vec<String>,
 }
 
 impl AccountProfile {
@@ -132,7 +203,7 @@ impl AccountProfile {
 
     /// Secondary line: `@username`, email address or provider user id.
     pub fn handle(&self) -> String {
-        if self.provider == Provider::Telegram {
+        if matches!(self.provider, Provider::Telegram | Provider::TheButcherId) {
             let user = self.username.trim().trim_start_matches('@');
             if !user.is_empty() {
                 return format!("@{user}");
@@ -146,6 +217,57 @@ impl AccountProfile {
             return format!("@{user}");
         }
         format!("ID {}", self.id)
+    }
+
+    /// Human-readable list of sign-in providers linked to TheButcherID.
+    pub fn linked_provider_titles(&self) -> Vec<&'static str> {
+        self.linked_providers
+            .iter()
+            .map(|key| match key.as_str() {
+                "google" => "Google",
+                "telegram" => "Telegram",
+                _ => "",
+            })
+            .filter(|title| !title.is_empty())
+            .collect()
+    }
+
+    pub fn is_thebutcher_profile(&self) -> bool {
+        !self.thebutcher_id.trim().is_empty()
+    }
+
+    /// Initials exactly like the TheButcherID avatar component: one word with
+    /// more than two characters shows its first letter, short words show up to
+    /// two characters, two or more words show the first letters of the first two.
+    pub fn thebutcher_initials(&self) -> String {
+        let source = if !self.name.trim().is_empty() {
+            self.name.trim().to_owned()
+        } else if !self.username.trim().is_empty() {
+            self.username.trim().trim_start_matches('@').to_owned()
+        } else {
+            self.display_name()
+        };
+        let words: Vec<&str> = source.split_whitespace().filter(|w| !w.is_empty()).collect();
+        if words.is_empty() {
+            return "?".to_owned();
+        }
+        let text = if words.len() == 1 {
+            let chars: Vec<char> = words[0].chars().collect();
+            if chars.len() > 2 {
+                chars[0].to_string()
+            } else {
+                chars.into_iter().collect::<String>()
+            }
+        } else {
+            let first = words[0].chars().next().unwrap_or('?');
+            let second = words[1].chars().next().unwrap_or('?');
+            format!("{first}{second}")
+        };
+        text.to_uppercase()
+    }
+
+    pub fn avatar_gradient_index(&self) -> usize {
+        self.avatar_gradient.rem_euclid(6) as usize
     }
 
     pub fn initials(&self) -> String {
@@ -189,9 +311,15 @@ impl AccountProfile {
             email: "dmitry@gmail.com".to_owned(),
             phone: String::new(),
             picture: String::new(),
+            avatar_gradient: 0,
             signed_in_at: 1_798_400_000,
             firebase_uid: String::new(),
             firebase_refresh: String::new(),
+            thebutcher_id: String::new(),
+            access_token: String::new(),
+            refresh_token: String::new(),
+            access_expires_at: 0,
+            linked_providers: Vec::new(),
         }
     }
 
@@ -204,9 +332,37 @@ impl AccountProfile {
             email: String::new(),
             phone: String::new(),
             picture: String::new(),
+            avatar_gradient: 0,
             signed_in_at: 1_798_400_000,
             firebase_uid: String::new(),
             firebase_refresh: String::new(),
+            thebutcher_id: String::new(),
+            access_token: String::new(),
+            refresh_token: String::new(),
+            access_expires_at: 0,
+            linked_providers: Vec::new(),
+        }
+    }
+
+    /// Preview profile for screenshots of the TheButcherID sign-in state.
+    pub fn preview_thebutcher() -> Self {
+        Self {
+            provider: Provider::TheButcherId,
+            id: "tb_8f42c1a9e3".to_owned(),
+            name: "Дмитрий Волков".to_owned(),
+            username: "butcher".to_owned(),
+            email: "d.volkov@gmail.com".to_owned(),
+            phone: String::new(),
+            picture: String::new(),
+            avatar_gradient: 0,
+            signed_in_at: 1_798_400_000,
+            firebase_uid: String::new(),
+            firebase_refresh: String::new(),
+            thebutcher_id: "tb_8f42c1a9e3".to_owned(),
+            access_token: String::new(),
+            refresh_token: String::new(),
+            access_expires_at: 0,
+            linked_providers: vec!["google".to_owned(), "telegram".to_owned()],
         }
     }
 }
@@ -321,7 +477,9 @@ pub fn oauth_port() -> u16 {
 pub fn load_profile() -> Option<AccountProfile> {
     let raw = fs::read_to_string(profile_file()).ok()?;
     let profile: AccountProfile = serde_json::from_str(&raw).ok()?;
-    if profile.id.trim().is_empty() {
+    // Профили старого формата (без TheButcherID) больше не используем:
+    // при первом запуске пользователь просто войдёт через TheButcherID заново.
+    if profile.thebutcher_id.trim().is_empty() || profile.id.trim().is_empty() {
         None
     } else {
         Some(profile)
@@ -433,6 +591,9 @@ pub fn build_auth_url(
                 Vec::new(),
             )
         }
+        Provider::TheButcherId => {
+            return Err("Для TheButcherID используется отдельный OAuth-поток.".to_owned());
+        }
     };
 
     let mut params: Vec<(&str, &str)> = vec![
@@ -461,11 +622,15 @@ pub fn pkce_challenge(verifier: &str) -> String {
 /// Starts a browser sign-in flow. The local callback listener is bound before
 /// returning, so configuration/port errors are reported immediately.
 pub fn start_sign_in(provider: Provider, config: &OAuthConfig) -> Result<SignInTask, String> {
+    if provider == Provider::TheButcherId {
+        return start_thebutcher_sign_in();
+    }
     let cfg = config.normalized();
     let port = oauth_port();
     let redirect_uri = match provider {
         Provider::Google => google_redirect_uri(port),
         Provider::Telegram => cfg.effective_telegram_redirect(),
+        Provider::TheButcherId => unreachable!(),
     };
 
     let state = b64url_encode(&random_bytes(24));
@@ -508,6 +673,9 @@ pub fn start_sign_in(provider: Provider, config: &OAuthConfig) -> Result<SignInT
                 Provider::Telegram => {
                     complete_telegram(&cfg, &redirect_uri, &code, &verifier)
                 }
+                Provider::TheButcherId => {
+                    complete_thebutcherid(&redirect_uri, &code, &verifier)
+                }
             }
         })();
         match result {
@@ -528,6 +696,187 @@ pub fn start_sign_in(provider: Provider, config: &OAuthConfig) -> Result<SignInT
         cancel,
         _keep_tx: None,
     })
+}
+
+/// Starts the unified sign-in flow: opens the browser at TheButcherID, waits
+/// for the loopback callback and exchanges the code for tokens + profile.
+pub fn start_thebutcher_sign_in() -> Result<SignInTask, String> {
+    let port = oauth_port();
+    let redirect_uri = thebutcherid_redirect_uri(port);
+    let base_url = thebutcherid_base_url();
+    let state = b64url_encode(&random_bytes(24));
+    let verifier = b64url_encode(&random_bytes(32));
+    let challenge = pkce_challenge(&verifier);
+    let auth_url = build_thebutcherid_auth_url(&base_url, &redirect_uri, &state, &challenge);
+
+    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| {
+        format!(
+            "Не удалось запустить локальный сервер входа на порту {port}: {e}. Возможно, порт занят другой программой."
+        )
+    })?;
+    let _ = listener.set_nonblocking(true);
+
+    if std::env::var("THE_BUTCHER_OAUTH_SKIP_BROWSER")
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false)
+    {
+        // Test hook: do not launch a real browser during automated tests.
+    } else {
+        open_browser(&auth_url).map_err(|e| format!("Не удалось открыть браузер: {e}"))?;
+    }
+
+    let (tx, rx) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let worker_tx = tx.clone();
+    let worker_cancel = cancel.clone();
+
+    thread::spawn(move || {
+        let result = (|| -> Result<AccountProfile, String> {
+            let code = wait_for_code(
+                listener,
+                &state,
+                &worker_cancel,
+                Duration::from_secs(300),
+            )?;
+            let _ = worker_tx.send(SignInEvent::Phase(SignInPhase::Exchanging));
+            complete_thebutcherid(&redirect_uri, &code, &verifier)
+        })();
+        match result {
+            Ok(profile) => {
+                let _ = worker_tx.send(SignInEvent::Done(profile));
+            }
+            Err(err) => {
+                let _ = worker_tx.send(SignInEvent::Failed(err));
+            }
+        }
+    });
+
+    Ok(SignInTask {
+        provider: Provider::TheButcherId,
+        phase: SignInPhase::Waiting,
+        auth_url,
+        rx,
+        cancel,
+        _keep_tx: None,
+    })
+}
+
+fn complete_thebutcherid(
+    redirect_uri: &str,
+    code: &str,
+    verifier: &str,
+) -> Result<AccountProfile, String> {
+    let token_url = format!("{}/oauth/token", thebutcherid_base_url());
+    let form: Vec<(&str, &str)> = vec![
+        ("grant_type", "authorization_code"),
+        ("client_id", THEBUTCHERID_CLIENT_ID),
+        ("code", code),
+        ("redirect_uri", redirect_uri),
+        ("code_verifier", verifier),
+    ];
+    let body = curl_post_form(&token_url, &form, &[])?;
+    let value: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|_| "TheButcherID вернул неожиданный ответ при обмене кода.".to_owned())?;
+    if let Some(err) = value.get("error").and_then(|v| v.as_str()) {
+        let description = value
+            .get("error_description")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(err);
+        return Err(format!("TheButcherID отклонил вход: {description}"));
+    }
+    let access_token = value
+        .get("access_token")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "TheButcherID не вернул access_token.".to_owned())?;
+    let refresh_token = value
+        .get("refresh_token")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "TheButcherID не вернул refresh_token.".to_owned())?;
+    let expires_in = value
+        .get("expires_in")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(3600)
+        .max(60);
+    let account = value
+        .get("account")
+        .ok_or_else(|| "TheButcherID не вернул данные аккаунта.".to_owned())?;
+    let id = account
+        .get("id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "В ответе TheButcherID нет ID аккаунта.".to_owned())?
+        .to_owned();
+    let name = account
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    let username = account
+        .get("username")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .trim_start_matches('@')
+        .to_owned();
+    let email = account
+        .get("email")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    let linked_providers = account
+        .get("providers")
+        .and_then(|v| v.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str())
+                .map(|item| item.trim().to_lowercase())
+                .filter(|item| !item.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let avatar_gradient = account
+        .get("avatar_gradient")
+        .and_then(|v| v.as_i64())
+        .or_else(|| account.get("avatarGradient").and_then(|v| v.as_i64()))
+        .unwrap_or(0);
+    let now = unix_now();
+    Ok(AccountProfile {
+        provider: Provider::TheButcherId,
+        id: id.clone(),
+        name,
+        username,
+        email,
+        phone: String::new(),
+        picture: String::new(),
+        avatar_gradient,
+        signed_in_at: now,
+        firebase_uid: String::new(),
+        firebase_refresh: String::new(),
+        thebutcher_id: id,
+        access_token: access_token.to_owned(),
+        refresh_token: refresh_token.to_owned(),
+        access_expires_at: now + expires_in - 60,
+        linked_providers,
+    })
+}
+
+/// Best-effort token revocation when the user signs out of the launcher.
+pub fn revoke_on_sign_out(profile: &AccountProfile) {
+    let token = profile.refresh_token.trim().to_owned();
+    if token.is_empty() {
+        return;
+    }
+    let url = format!("{}/oauth/revoke", thebutcherid_base_url());
+    std::thread::spawn(move || {
+        let _ = curl_post_form(&url, &[("token", token.as_str())], &[]);
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -778,9 +1127,15 @@ fn parse_google_profile(user: &serde_json::Value) -> Result<AccountProfile, Stri
         email,
         phone: String::new(),
         picture,
+        avatar_gradient: 0,
         signed_in_at: unix_now(),
         firebase_uid: String::new(),
         firebase_refresh: String::new(),
+        thebutcher_id: String::new(),
+        access_token: String::new(),
+        refresh_token: String::new(),
+        access_expires_at: 0,
+        linked_providers: Vec::new(),
     })
 }
 
@@ -962,9 +1317,15 @@ fn profile_from_telegram_claims(claims: &serde_json::Value) -> Result<AccountPro
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_owned(),
+        avatar_gradient: 0,
         signed_in_at: unix_now(),
         firebase_uid: String::new(),
         firebase_refresh: String::new(),
+        thebutcher_id: String::new(),
+        access_token: String::new(),
+        refresh_token: String::new(),
+        access_expires_at: 0,
+        linked_providers: Vec::new(),
     })
 }
 
@@ -1459,6 +1820,25 @@ mod tests {
         assert!(tg.starts_with(TELEGRAM_AUTH_URL));
         assert!(tg.contains("client_id=12345"));
         assert!(tg.contains("scope=openid%20profile"));
+    }
+
+    #[test]
+    fn thebutcher_initials_match_site_rules() {
+        let mut profile = AccountProfile::preview_thebutcher();
+        assert_eq!(profile.thebutcher_initials(), "ДВ");
+        profile.name = "Дмитрий".to_owned();
+        assert_eq!(profile.thebutcher_initials(), "Д");
+        profile.name = "Ян".to_owned();
+        assert_eq!(profile.thebutcher_initials(), "ЯН");
+        profile.name = "Я".to_owned();
+        assert_eq!(profile.thebutcher_initials(), "Я");
+        profile.name = "иван петров".to_owned();
+        assert_eq!(profile.thebutcher_initials(), "ИП");
+        profile.avatar_gradient = -1;
+        assert_eq!(profile.avatar_gradient_index(), 5);
+        profile.avatar_gradient = 7;
+        assert_eq!(profile.avatar_gradient_index(), 1);
+        assert!(thebutcherid_profile_url().ends_with("/app/profile"));
     }
 
     #[test]

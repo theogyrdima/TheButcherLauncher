@@ -49,7 +49,7 @@ impl AfterLaunch {
 
 /// Rebindable keyboard shortcuts. Values are egui key names ("Enter", "F1",
 /// "1", "A", "Escape", ...). The Help page lets the user rebind each action.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Hotkeys {
     pub launch: String,

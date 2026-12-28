@@ -47,6 +47,7 @@ pub fn provider_key(provider: Provider) -> &'static str {
     match provider {
         Provider::Google => "google",
         Provider::Telegram => "telegram",
+        Provider::TheButcherId => "thebutcherid",
     }
 }
 
@@ -600,6 +601,11 @@ mod tests {
         assert!(seed.status.success(), "failed to seed test registry key");
 
         std::env::set_var("THE_BUTCHER_PROGRESS_REGISTRY_KEY", test_key);
+        let local_ts = crate::cloud::local_progress_timestamp();
+        assert!(
+            local_ts > 1_600_000_000 && local_ts <= unix_now() + 5,
+            "registry timestamp FFI failed: {local_ts}"
+        );
         let exported = export_progress().unwrap();
         assert!(exported.len() > 20);
         assert!(String::from_utf16_lossy(
