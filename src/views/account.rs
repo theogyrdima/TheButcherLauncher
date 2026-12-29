@@ -11,7 +11,7 @@ use crate::icons::{self, Icon};
 use crate::theme::*;
 use crate::views::chrome;
 use crate::widgets::{Button, ButtonVariant};
-use eframe::egui::{self, Align2, Color32, Pos2, Rect, Ui, vec2};
+use eframe::egui::{self, Align2, Color32, Pos2, Rect, Stroke, StrokeKind, Ui, vec2};
 
 const MAIN_CARD_H: f32 = 300.0;
 const AUX_CARD_H: f32 = 224.0;
@@ -55,6 +55,8 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         fx::card(&p, aux, 16.0, card_fill());
         if profile_card_unavailable(app) {
             profile_unavailable_card(&p, main);
+        } else if !profile_card_ready(app) {
+            profile_loading_card(&p, main, app.time);
         }
         progress_card(app, ui, &p, aux);
     } else {
@@ -115,6 +117,61 @@ fn profile_unavailable_card(p: &egui::Painter, c: Rect) {
         0.02,
         c.width() - 96.0,
         Some(20.0),
+    );
+}
+
+/// True while the preloaded HTML card is actually shown over the card rect.
+fn profile_card_ready(app: &LauncherApp) -> bool {
+    #[cfg(windows)]
+    {
+        app.profile_webview_shown
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        false
+    }
+}
+
+/// Empty TheButcherID card silhouette shown while the embedded HTML card is
+/// still loading (first startup / sign-in). Disappears as soon as the real
+/// card is composited on top.
+fn profile_loading_card(p: &egui::Painter, c: Rect, time: f32) {
+    fx::card(p, c, 28.0, Color32::from_rgb(21, 22, 27));
+    p.rect_stroke(
+        c,
+        28.0,
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 30)),
+        StrokeKind::Inside,
+    );
+
+    let center = Pos2::new(c.center().x, c.center().y - 12.0);
+    let radius = 13.0;
+    p.circle_stroke(
+        center,
+        radius,
+        Stroke::new(2.6_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 32)),
+    );
+    let start = (time * 3.4).rem_euclid(std::f32::consts::TAU);
+    let mut arc = Vec::with_capacity(25);
+    for i in 0..=24 {
+        let a = start + i as f32 / 24.0 * 1.9;
+        arc.push(center + vec2(a.cos(), a.sin()) * radius);
+    }
+    p.add(egui::Shape::line(
+        arc,
+        Stroke::new(2.6_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 228)),
+    ));
+    paint_text(
+        p,
+        Pos2::new(c.center().x, c.center().y + 20.0),
+        Align2::CENTER_CENTER,
+        "Загружаем профиль…",
+        medium(13.2),
+        Color32::from_rgba_unmultiplied(255, 255, 255, 165),
+        0.01,
+        f32::INFINITY,
+        None,
     );
 }
 

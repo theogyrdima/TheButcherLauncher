@@ -31,9 +31,6 @@ pub struct ProfileWebView {
     inbox: Arc<Mutex<Vec<String>>>,
     ready: bool,
     visible: bool,
-    /// Frames to wait before revealing the webview so the launcher has
-    /// already presented a frame without the logout modal underneath.
-    show_wait: u8,
     bounds: (i32, i32, i32, i32),
     last_profile: String,
 }
@@ -79,18 +76,17 @@ impl ProfileWebView {
                 inbox,
                 ready: false,
                 visible: false,
-                show_wait: 0,
                 bounds: (i32::MIN, i32::MIN, 0, 0),
                 last_profile: String::new(),
             }),
             Err(err) => {
-                eprintln!("[profile-webview] WebView2 unavailable, using painted card: {err}");
+                eprintln!("[profile-webview] WebView2 unavailable, showing notice: {err}");
                 None
             }
         }
     }
 
-    /// Drain messages posted by the page (`ready`, `edit`, `logout`, `key:…`).
+    /// Drain messages posted by the page (`ready`, `edit`, `logout_confirm`, `key:…`).
     pub fn take_events(&mut self) -> Vec<String> {
         let messages = self
             .inbox
@@ -108,43 +104,50 @@ impl ProfileWebView {
         events
     }
 
-    /// Position/show the card for `target`, or hide it when `None`.
-    /// `target.0` is the expanded webview rect in egui points; `target.1` is
-    /// the JSON payload for `window.__tbSetProfile`.
-    pub fn sync(&mut self, ctx: &egui::Context, target: Option<(egui::Rect, String)>) {
-        let Some((rect, profile_json)) = target else {
-            self.hide();
-            return;
-        };
-        self.apply_bounds(ctx, rect);
+    /// True while the HTML card is actually composited over the Account card.
+    pub fn is_shown(&self) -> bool {
+        self.visible
+    }
+
+    /// Synchronise the embedded card:
+    /// - `visible_rect` — show at this expanded rect (egui points), or hide;
+    /// - `profile_json` — JSON for `window.__tbSetProfile`, applied even while
+    ///   the webview is hidden so preloading finishes before Account is opened.
+    pub fn sync(
+        &mut self,
+        ctx: &egui::Context,
+        visible_rect: Option<egui::Rect>,
+        profile_json: Option<&str>,
+    ) {
+        if let Some(rect) = visible_rect {
+            self.apply_bounds(ctx, rect);
+        }
         if !self.ready {
+            if visible_rect.is_none() {
+                self.hide();
+            }
             return;
         }
-        if !self.visible {
-            // Showing the transparent WebView2 child in the same frame that
-            // the logout modal disappears would let its compositor pick up
-            // the modal pixels behind the transparent margins. The modal can
-            // close mid-frame (Cancel button), so wait until two frames have
-            // been submitted, guaranteeing a clean presented frame underneath.
-            if self.show_wait < 2 {
-                self.show_wait += 1;
-                ctx.request_repaint();
-                return;
+        if let Some(json) = profile_json {
+            if self.last_profile != json {
+                let script = format!("window.__tbSetProfile({json});");
+                if self.webview.evaluate_script(&script).is_ok() {
+                    self.last_profile = json.to_owned();
+                }
             }
-            self.show_wait = 0;
-            let _ = self.webview.set_visible(true);
-            self.visible = true;
         }
-        if self.last_profile != profile_json {
-            let script = format!("window.__tbSetProfile({profile_json});");
-            if self.webview.evaluate_script(&script).is_ok() {
-                self.last_profile = profile_json;
+        match visible_rect {
+            Some(_) => {
+                if !self.visible {
+                    let _ = self.webview.set_visible(true);
+                    self.visible = true;
+                }
             }
+            None => self.hide(),
         }
     }
 
     fn hide(&mut self) {
-        self.show_wait = 0;
         if self.visible {
             self.bounds = (i32::MIN, i32::MIN, 0, 0);
             let _ = self.webview.set_visible(false);

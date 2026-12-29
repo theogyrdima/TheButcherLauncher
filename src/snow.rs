@@ -26,7 +26,7 @@ pub struct Ledge {
 
 /// Ledges of the current page (top edges of the dark panels only).
 /// `tag_pill` is the measured rect of the "Продолжить игру" pill on Home.
-pub fn ledges_for(page: Page, tag_pill: Option<Rect>) -> Vec<Ledge> {
+pub fn ledges_for(page: Page, tag_pill: Option<Rect>, hide_account_main_snow: bool) -> Vec<Ledge> {
     if page == Page::Home {
         // Home: snow settles on the tag pill and the launch button — each ledge
         // matches the element's real rounded rect. (The top strip belongs to the
@@ -102,14 +102,18 @@ pub fn ledges_for(page: Page, tag_pill: Option<Rect>) -> Vec<Ledge> {
             });
         }
         Page::Account => {
-            // Mirrors the two cards in views/account.rs.
+            // Mirrors the two cards in views/account.rs. The signed-in profile
+            // card (HTML TheButcherID card / loading placeholder) stays
+            // snow-free; only the progress card keeps its snow ledge.
             let (main, aux) = crate::views::account::card_rects();
-            out.push(Ledge {
-                x0: main.left(),
-                x1: main.right(),
-                y: main.top(),
-                radius: 22.0,
-            });
+            if !hide_account_main_snow {
+                out.push(Ledge {
+                    x0: main.left(),
+                    x1: main.right(),
+                    y: main.top(),
+                    radius: 22.0,
+                });
+            }
             out.push(Ledge {
                 x0: aux.left(),
                 x1: aux.right(),

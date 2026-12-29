@@ -396,6 +396,8 @@ pub struct LauncherApp {
     pub profile_webview: Option<crate::profile_webview::ProfileWebView>,
     #[cfg(windows)]
     pub profile_webview_failed: bool,
+    #[cfg(windows)]
+    pub profile_webview_shown: bool,
 }
 
 impl LauncherApp {
@@ -576,6 +578,8 @@ impl LauncherApp {
             profile_webview: None,
             #[cfg(windows)]
             profile_webview_failed: false,
+            #[cfg(windows)]
+            profile_webview_shown: false,
 
             screenshot: opts.screenshot.map(|path| ScreenshotJob {
                 path,
@@ -1987,22 +1991,26 @@ $s.Save()
         }
     }
 
-    /// Place the embedded TheButcherID card over the Account profile card
-    /// while the signed-in Account page is settled; hide it otherwise.
+    /// Keep the embedded TheButcherID card preloaded and synchronised with the
+    /// Account page. The hidden WebView2 is created shortly after startup (or
+    /// right after sign-in) so the first visit to Account already has the HTML
+    /// card rendered; while it is not shown, `views/account.rs` draws an empty
+    /// loading card in the same rectangle.
     #[cfg(windows)]
     fn sync_profile_webview(&mut self, ctx: &Context, frame: &eframe::Frame) {
         let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
-        let show = self.page == Page::Account
-            && self.page_anim >= 0.999
-            && self.sign_in.is_none()
-            && !self.game_menu_open
+        let signed_in = self.account.is_some() && self.sign_in.is_none();
+        let on_account = self.page == Page::Account;
+        let screenshot = self.screenshot.is_some();
+
+        // Preload the hidden WebView2 once a profile exists. A short delay
+        // after launch keeps the first frames of the Home page snappy; opening
+        // Account (or signing in) creates it immediately.
+        let preload_due = self.boot_time.elapsed().as_secs_f32() >= 0.55 || on_account;
+        if signed_in
             && !minimized
-            && self.screenshot.is_none();
-        // The WebView2 child is created lazily the first time the signed-in
-        // Account card is actually shown, so Home/other pages start faster
-        // and don't keep a browser engine alive in the background.
-        if show
-            && self.account.is_some()
+            && preload_due
+            && !screenshot
             && self.profile_webview.is_none()
             && !self.profile_webview_failed
             && !crate::profile_webview::disabled_by_env()
@@ -2012,27 +2020,40 @@ $s.Save()
                 None => self.profile_webview_failed = true,
             }
         }
-        let Some(webview) = self.profile_webview.as_mut() else {
-            return;
-        };
-        let target = if show {
-            self.account.as_ref().map(|profile| {
-                let card = views::account::card_rects_for(main_area()).0;
-                let rect = card.expand2(vec2(
-                    crate::profile_webview::MARGIN_X,
-                    crate::profile_webview::MARGIN_Y,
-                ));
-                let confirm_preview =
-                    std::env::var_os("THE_BUTCHER_LOGOUT_PREVIEW").is_some();
-                (
-                    rect,
-                    crate::profile_webview::profile_payload(profile, confirm_preview),
-                )
-            })
+
+        let confirm_preview = std::env::var_os("THE_BUTCHER_LOGOUT_PREVIEW").is_some();
+        let payload = self
+            .account
+            .as_ref()
+            .map(|profile| crate::profile_webview::profile_payload(profile, confirm_preview));
+
+        // The card is shown immediately when Account opens and follows the
+        // page slide, instead of waiting for the transition to finish.
+        let visible_rect = if signed_in
+            && on_account
+            && !minimized
+            && !self.game_menu_open
+            && !screenshot
+        {
+            let eased = ease_out_cubic(self.page_anim.min(1.0));
+            let shift_x = (1.0 - eased) * 18.0 * self.page_dir;
+            let card = views::account::card_rects_for(main_area())
+                .0
+                .translate(vec2(shift_x, 0.0));
+            Some(card.expand2(vec2(
+                crate::profile_webview::MARGIN_X,
+                crate::profile_webview::MARGIN_Y,
+            )))
         } else {
             None
         };
-        webview.sync(ctx, target);
+
+        if let Some(webview) = self.profile_webview.as_mut() {
+            webview.sync(ctx, visible_rect, payload.as_deref());
+            self.profile_webview_shown = webview.is_shown();
+        } else {
+            self.profile_webview_shown = false;
+        }
     }
 
     fn handle_hotkeys(&mut self, ctx: &Context) {
@@ -2229,7 +2250,12 @@ impl eframe::App for LauncherApp {
 
         // Snow settles on the current page's panels and can be swept off with the cursor.
         let pointer = ctx.input(|i| i.pointer.latest_pos());
-        self.snow.sync(&snow::ledges_for(self.page, self.tag_pill_rect));
+        let signed_in_account = self.account.is_some() && self.sign_in.is_none();
+        self.snow.sync(&snow::ledges_for(
+            self.page,
+            self.tag_pill_rect,
+            signed_in_account,
+        ));
         self.snow.update(self.dt, pointer);
 
         egui::CentralPanel::default()
