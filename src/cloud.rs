@@ -186,6 +186,13 @@ pub fn apply_account_payload(profile: &mut AccountProfile, account: &Value) {
     {
         profile.avatar_gradient = gradient;
     }
+    if let Some(url) = account
+        .get("avatar_url")
+        .and_then(Value::as_str)
+        .or_else(|| account.get("avatarUrl").and_then(Value::as_str))
+    {
+        profile.avatar_url = url.trim().to_owned();
+    }
     if let Some(providers) = account.get("providers").and_then(Value::as_array) {
         profile.linked_providers = providers
             .iter()
@@ -585,6 +592,7 @@ mod tests {
                 "name": "Новое Имя",
                 "username": "@new_nick",
                 "email": "new@example.com",
+                "avatar_url": "https://t.me/i/userpic/320/butcher.jpg",
                 "avatar_gradient": 5,
                 "providers": ["Google", "telegram"]
             }),
@@ -592,6 +600,7 @@ mod tests {
         assert_eq!(profile.name, "Новое Имя");
         assert_eq!(profile.username, "new_nick");
         assert_eq!(profile.email, "new@example.com");
+        assert_eq!(profile.avatar_url, "https://t.me/i/userpic/320/butcher.jpg");
         assert_eq!(profile.avatar_gradient, 5);
         assert_eq!(profile.linked_providers, vec!["google", "telegram"]);
     }

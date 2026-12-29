@@ -432,14 +432,23 @@ fn signed_in_card(
 ) {
     let left = c.left() + 30.0;
 
-    // Avatar with the gradient and initials from the TheButcherID profile.
+    // Avatar photo from TheButcherID (Telegram profile picture); falls back to
+    // the site's gradient + initials while loading or when there is no photo.
     let avatar = Pos2::new(left + 52.0, c.top() + 166.0);
+    let avatar_url = profile.avatar_url.trim();
+    let avatar_tex = if !avatar_url.is_empty() && app.avatar_tex_url == avatar_url {
+        app.avatar_tex.clone()
+    } else {
+        None
+    };
     draw_thebutcher_avatar(
         p,
         avatar,
         48.0,
         &profile.thebutcher_initials(),
         profile.avatar_gradient_index(),
+        avatar_tex.as_ref(),
+        app.avatar_tex_aspect,
     );
 
     let info_x = left + 122.0;
@@ -657,10 +666,47 @@ fn draw_thebutcher_avatar(
     radius: f32,
     initials: &str,
     gradient: usize,
+    image: Option<&egui::TextureHandle>,
+    aspect: f32,
 ) {
     use eframe::egui::epaint::{Mesh, Vertex};
+    let segments = 56u32;
+
+    if let Some(tex) = image {
+        // Circular crop of the photo (CSS `object-fit: cover; border-radius: 50%`).
+        let mut mesh = Mesh::default();
+        mesh.texture_id = tex.id();
+        mesh.vertices.push(Vertex {
+            pos: center,
+            uv: Pos2::new(0.5, 0.5),
+            color: WHITE,
+        });
+        let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { 1.0 };
+        let (sx, sy) = if aspect >= 1.0 {
+            (1.0 / aspect, 1.0)
+        } else {
+            (1.0, aspect)
+        };
+        for i in 0..=segments {
+            let angle = std::f32::consts::TAU * i as f32 / segments as f32;
+            let (sin, cos) = angle.sin_cos();
+            let pos = center + vec2(cos, sin) * radius;
+            mesh.vertices.push(Vertex {
+                pos,
+                uv: Pos2::new(0.5 + cos * 0.5 * sx, 0.5 + sin * 0.5 * sy),
+                color: WHITE,
+            });
+        }
+        for i in 0..segments {
+            mesh.indices.push(0);
+            mesh.indices.push(i + 1);
+            mesh.indices.push(i + 2);
+        }
+        p.add(egui::Shape::mesh(mesh));
+        return;
+    }
+
     let (c1, c2) = AVATAR_GRADIENTS[gradient % AVATAR_GRADIENTS.len()];
-    let segments = 48u32;
     let mut mesh = Mesh::default();
     // Center vertex (mid colour) + fan around the circumference.
     mesh.vertices.push(Vertex {

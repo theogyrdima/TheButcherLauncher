@@ -295,6 +295,14 @@ pub struct ProgressOutcome {
     pub synced_settings: Option<cloud::SyncedSettings>,
 }
 
+/// Decoded remote avatar image fetched in a background thread.
+pub struct AvatarImage {
+    pub url: String,
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+}
+
 pub struct LauncherApp {
     // Navigation
     pub page: Page,
@@ -392,6 +400,11 @@ pub struct LauncherApp {
     pub progress_rx: Option<Receiver<Result<ProgressOutcome, String>>>,
     pub progress_owner: String,
     pub was_focused: bool,
+    pub avatar_tex: Option<egui::TextureHandle>,
+    pub avatar_tex_url: String,
+    pub avatar_tex_aspect: f32,
+    pub avatar_request_url: String,
+    pub avatar_rx: Option<Receiver<Result<AvatarImage, String>>>,
 }
 
 impl LauncherApp {
@@ -437,7 +450,11 @@ impl LauncherApp {
             match preview_kind.as_str() {
                 "signed_in" | "signed_in_google" | "signed_in_telegram" => {
                     cfg = OAuthConfig::preview_ready();
-                    profile = Some(AccountProfile::preview_thebutcher());
+                    let mut preview = AccountProfile::preview_thebutcher();
+                    if let Ok(url) = std::env::var("THE_BUTCHER_AVATAR_PREVIEW") {
+                        preview.avatar_url = url.trim().to_owned();
+                    }
+                    profile = Some(preview);
                 }
                 "waiting" | "waiting_google" | "waiting_telegram" => {
                     cfg = OAuthConfig::preview_ready();
@@ -564,6 +581,11 @@ impl LauncherApp {
             progress_rx: None,
             progress_owner: String::new(),
             was_focused: false,
+            avatar_tex: None,
+            avatar_tex_url: String::new(),
+            avatar_tex_aspect: 1.0,
+            avatar_request_url: String::new(),
+            avatar_rx: None,
 
             screenshot: opts.screenshot.map(|path| ScreenshotJob {
                 path,
@@ -1772,6 +1794,78 @@ $s.Save()
         }
     }
 
+    /// Loads the TheButcherID avatar photo (e.g. Telegram profile picture) in
+    /// the background; falls back to the gradient + initials while loading or
+    /// when the account has no photo.
+    fn poll_avatar(&mut self, ctx: &Context) {
+        let received = self.avatar_rx.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(value) => Some(value),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Some(Err("Загрузка аватара прервалась.".to_owned()))
+            }
+        });
+        if let Some(result) = received {
+            self.avatar_rx = None;
+            if let Ok(image) = result {
+                let desired = self
+                    .account
+                    .as_ref()
+                    .map(|p| p.avatar_url.trim().to_owned())
+                    .unwrap_or_default();
+                if !desired.is_empty() && image.url == desired {
+                    let color_image = egui::ColorImage::from_rgba_unmultiplied(
+                        [image.width, image.height],
+                        &image.rgba,
+                    );
+                    let texture = ctx.load_texture(
+                        format!("account-avatar:{}", image.url),
+                        color_image,
+                        egui::TextureOptions::LINEAR,
+                    );
+                    self.avatar_tex_aspect = if image.height > 0 {
+                        image.width as f32 / image.height as f32
+                    } else {
+                        1.0
+                    };
+                    self.avatar_tex = Some(texture);
+                    self.avatar_tex_url = image.url;
+                }
+            }
+        }
+
+        let desired = self
+            .account
+            .as_ref()
+            .map(|p| p.avatar_url.trim().to_owned())
+            .unwrap_or_default();
+        if desired.is_empty() {
+            self.avatar_tex = None;
+            self.avatar_tex_url.clear();
+            self.avatar_tex_aspect = 1.0;
+            self.avatar_request_url.clear();
+            self.avatar_rx = None;
+            return;
+        }
+        if self.avatar_tex_url != desired {
+            if !self.avatar_tex_url.is_empty() {
+                self.avatar_tex = None;
+                self.avatar_tex_url.clear();
+                self.avatar_tex_aspect = 1.0;
+            }
+            if self.avatar_request_url != desired {
+                self.avatar_request_url = desired.clone();
+                let (tx, rx) = mpsc::channel();
+                self.avatar_rx = Some(rx);
+                let ctx_bg = ctx.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(fetch_avatar_image(&desired));
+                    ctx_bg.request_repaint();
+                });
+            }
+        }
+    }
+
     /// Applies portable launcher preferences received from the TheButcherID
     /// account. `game_path` stays local and is never overwritten.
     fn apply_cloud_settings(&mut self, synced: &cloud::SyncedSettings) {
@@ -2104,6 +2198,7 @@ impl eframe::App for LauncherApp {
         self.poll_download(ctx);
         self.poll_account(ctx);
         self.poll_progress();
+        self.poll_avatar(ctx);
 
         // Returning from the browser after editing the profile on TheButcherID:
         // refresh avatar/name/@username and reconcile the cloud automatically.
@@ -2485,4 +2580,39 @@ fn paint_home_backdrop(
         }
     }
     p.add(egui::Shape::mesh(mesh));
+}
+
+/// Downloads and decodes an avatar image (JPEG/PNG) with the system curl.exe.
+fn fetch_avatar_image(url: &str) -> Result<AvatarImage, String> {
+    let out = crate::game_update::hidden_command("curl.exe")
+        .args([
+            "-sS",
+            "-L",
+            "--fail",
+            "--max-time",
+            "20",
+            "-A",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TheButcherLauncher/0.1",
+            url,
+        ])
+        .output()
+        .map_err(|e| format!("curl.exe недоступен: {e}"))?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return Err("Не удалось загрузить аватар.".to_owned());
+    }
+    let image = image::load_from_memory(&out.stdout)
+        .map_err(|e| format!("Формат аватара не поддерживается: {e}"))?;
+    let image = if image.width() > 512 || image.height() > 512 {
+        image.thumbnail(512, 512)
+    } else {
+        image
+    };
+    let rgba = image.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    Ok(AvatarImage {
+        url: url.to_owned(),
+        width: width as usize,
+        height: height as usize,
+        rgba: rgba.into_raw(),
+    })
 }

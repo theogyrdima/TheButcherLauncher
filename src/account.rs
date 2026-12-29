@@ -163,6 +163,9 @@ pub struct AccountProfile {
     /// TheButcherID avatar gradient index 0..5 (also used for the initials avatar).
     #[serde(default)]
     pub avatar_gradient: i64,
+    /// Photo URL from TheButcherID (e.g. the Telegram profile photo).
+    #[serde(default)]
+    pub avatar_url: String,
     pub signed_in_at: i64,
     /// Legacy Firebase fields kept for backward-compatible deserialisation.
     #[serde(default)]
@@ -312,6 +315,7 @@ impl AccountProfile {
             phone: String::new(),
             picture: String::new(),
             avatar_gradient: 0,
+            avatar_url: String::new(),
             signed_in_at: 1_798_400_000,
             firebase_uid: String::new(),
             firebase_refresh: String::new(),
@@ -333,6 +337,7 @@ impl AccountProfile {
             phone: String::new(),
             picture: String::new(),
             avatar_gradient: 0,
+            avatar_url: String::new(),
             signed_in_at: 1_798_400_000,
             firebase_uid: String::new(),
             firebase_refresh: String::new(),
@@ -355,6 +360,7 @@ impl AccountProfile {
             phone: String::new(),
             picture: String::new(),
             avatar_gradient: 0,
+            avatar_url: String::new(),
             signed_in_at: 1_798_400_000,
             firebase_uid: String::new(),
             firebase_refresh: String::new(),
@@ -846,6 +852,13 @@ fn complete_thebutcherid(
         .and_then(|v| v.as_i64())
         .or_else(|| account.get("avatarGradient").and_then(|v| v.as_i64()))
         .unwrap_or(0);
+    let avatar_url = account
+        .get("avatar_url")
+        .and_then(|v| v.as_str())
+        .or_else(|| account.get("avatarUrl").and_then(|v| v.as_str()))
+        .unwrap_or("")
+        .trim()
+        .to_owned();
     let now = unix_now();
     Ok(AccountProfile {
         provider: Provider::TheButcherId,
@@ -856,6 +869,7 @@ fn complete_thebutcherid(
         phone: String::new(),
         picture: String::new(),
         avatar_gradient,
+        avatar_url,
         signed_in_at: now,
         firebase_uid: String::new(),
         firebase_refresh: String::new(),
@@ -1128,6 +1142,7 @@ fn parse_google_profile(user: &serde_json::Value) -> Result<AccountProfile, Stri
         phone: String::new(),
         picture,
         avatar_gradient: 0,
+        avatar_url: String::new(),
         signed_in_at: unix_now(),
         firebase_uid: String::new(),
         firebase_refresh: String::new(),
@@ -1318,6 +1333,7 @@ fn profile_from_telegram_claims(claims: &serde_json::Value) -> Result<AccountPro
             .unwrap_or("")
             .to_owned(),
         avatar_gradient: 0,
+        avatar_url: String::new(),
         signed_in_at: unix_now(),
         firebase_uid: String::new(),
         firebase_refresh: String::new(),
