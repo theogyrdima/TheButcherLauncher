@@ -4,10 +4,11 @@ use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::SystemTime;
 
 pub const APP_NAME: &str = "TheButcherLauncher";
-pub const APP_VERSION: &str = "1.3.0";
+pub const APP_VERSION: &str = "1.4.0";
 pub const SETTINGS_DIR_NAME: &str = "TheButcherLauncher";
 
 /// Built-in Discord Application ID of TheButcherLauncher.
@@ -202,13 +203,188 @@ impl Settings {
     }
 }
 
-/// Directory where the launcher keeps its settings.
+/// Default visible root folder for the launcher and its game library.
+#[cfg(windows)]
+const PREFERRED_DATA_DIR: &str = r"C:\Program Files\TheButcherLauncher";
+
+/// Directory where the launcher keeps its files (settings, account, cache,
+/// backups, WebView2 profile) and the `Library` folder with games.
+///
+/// Default: `C:\Program Files\TheButcherLauncher` (created once with a UAC
+/// prompt and granted to the current user, falling back to
+/// `%APPDATA%\TheButcherLauncher` if elevation is declined).
+/// `THE_BUTCHER_DATA_DIR` overrides the root for tests/portable setups.
 pub fn settings_dir() -> PathBuf {
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        PathBuf::from(appdata).join(SETTINGS_DIR_NAME)
-    } else {
-        current_exe_dir().join("launcher-data")
+    static ROOT: OnceLock<PathBuf> = OnceLock::new();
+    ROOT.get_or_init(resolve_root).clone()
+}
+
+fn resolve_root() -> PathBuf {
+    if let Some(dir) = std::env::var_os("THE_BUTCHER_DATA_DIR") {
+        let p = PathBuf::from(dir);
+        if !p.as_os_str().is_empty() {
+            let _ = fs::create_dir_all(&p);
+            return p;
+        }
     }
+    #[cfg(not(all(windows, not(test))))]
+    {
+        return std::env::temp_dir().join("TheButcherLauncher-test-data");
+    }
+    #[cfg(all(windows, not(test)))]
+    {
+        let preferred = PathBuf::from(PREFERRED_DATA_DIR);
+        if ensure_dir_writable(&preferred) {
+            migrate_legacy_root(&preferred);
+            return preferred;
+        }
+        request_elevated_root_setup(&preferred);
+        if ensure_dir_writable(&preferred) {
+            migrate_legacy_root(&preferred);
+            return preferred;
+        }
+        // Fallback: per-user AppData folder if the user declined elevation.
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            PathBuf::from(appdata).join(SETTINGS_DIR_NAME)
+        } else {
+            current_exe_dir().join("launcher-data")
+        }
+    }
+}
+
+fn dir_is_writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".write-test-{}", std::process::id()));
+    match fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
+        Ok(_) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn ensure_dir_writable(dir: &Path) -> bool {
+    if dir.is_dir() {
+        return dir_is_writable(dir);
+    }
+    fs::create_dir_all(dir).is_ok() && dir_is_writable(dir)
+}
+
+fn copy_recursively(src: &Path, dst: &Path) -> bool {
+    if src.is_dir() {
+        if fs::create_dir_all(dst).is_err() {
+            return false;
+        }
+        let Ok(entries) = fs::read_dir(src) else { return false; };
+        for entry in entries.flatten() {
+            if !copy_recursively(&entry.path(), &dst.join(entry.file_name())) {
+                return false;
+            }
+        }
+        true
+    } else {
+        if let Some(parent) = dst.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        fs::copy(src, dst).is_ok()
+    }
+}
+
+/// Moves existing launcher files from the old `%APPDATA%\TheButcherLauncher`
+/// root into the new root (`C:\Program Files\TheButcherLauncher`) on first use.
+#[cfg(all(windows, not(test)))]
+fn migrate_legacy_root(new_root: &Path) {
+    if new_root.join("settings.json").exists()
+        || new_root.join("account.json").exists()
+        || new_root.join("installed_game.json").exists()
+    {
+        return;
+    }
+    let Some(appdata) = std::env::var_os("APPDATA") else { return; };
+    let old = PathBuf::from(appdata).join(SETTINGS_DIR_NAME);
+    if old == new_root || !old.is_dir() {
+        return;
+    }
+    if let Ok(entries) = fs::read_dir(&old) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if name == "cache" {
+                continue;
+            }
+            let dst = new_root.join(&name);
+            if dst.exists() {
+                // Ignore empty placeholder folders left by an interrupted run.
+                let empty_dir = dst.is_dir()
+                    && fs::read_dir(&dst)
+                        .map(|mut it| it.next().is_none())
+                        .unwrap_or(false);
+                if !empty_dir || fs::remove_dir(&dst).is_err() {
+                    continue;
+                }
+            }
+            if fs::rename(entry.path(), &dst).is_err() {
+                if copy_recursively(&entry.path(), &dst) {
+                    let _ = fs::remove_dir_all(entry.path());
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(old.join("cache"));
+    let _ = fs::remove_dir(&old);
+}
+
+#[cfg(all(windows, not(test)))]
+fn request_elevated_root_setup(dir: &Path) {
+    // One-time UAC helper: create the folder in Program Files and grant the
+    // current user full control (inheritable), so subsequent non-elevated runs
+    // (and WebView2) can write settings, cache and games there.
+    let dir_ps = dir.display().to_string().replace('\'', "''");
+    let inner = format!(
+        "$ErrorActionPreference='Stop'; New-Item -ItemType Directory -Force -Path '{dir_ps}' | Out-Null; $me=[System.Security.Principal.WindowsIdentity]::GetCurrent().Name; icacls '{dir_ps}' /grant ($me + ':(OI)(CI)F') /T /C | Out-Null"
+    );
+    let encoded = base64_utf16le(&inner);
+    let outer = format!(
+        "$ErrorActionPreference='Stop'; Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand','{encoded}'"
+    );
+    let mut cmd = std::process::Command::new("powershell.exe");
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        &outer,
+    ])
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let _ = cmd.status();
+}
+
+fn base64_utf16le(text: &str) -> String {
+    let mut bytes = Vec::with_capacity(text.len() * 2);
+    for unit in text.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
 }
 
 pub fn settings_file() -> PathBuf {
@@ -584,6 +760,14 @@ mod tests {
             install_dir_from_pick(Path::new(r"C:\TheButcherLauncher\Library\mistrike")),
             PathBuf::from(r"C:\TheButcherLauncher\Library\mistrike")
         );
+    }
+
+    #[test]
+    fn base64_utf16le_matches_powershell_encoding() {
+        assert_eq!(base64_utf16le("A"), "QQA=");
+        assert_eq!(base64_utf16le("Д"), "FAQ=");
+        assert_eq!(base64_utf16le(""), "");
+        assert_eq!(base64_utf16le("ab"), "YQBiAA==");
     }
 
     #[test]

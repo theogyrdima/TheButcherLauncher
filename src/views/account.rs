@@ -202,7 +202,20 @@ fn progress_card(_app: &mut LauncherApp, _ui: &mut Ui, p: &egui::Painter, c: Rec
     let status_y = c.top() + 82.0;
     let icon_x = c.left() + 30.0;
     let text_x = c.left() + 46.0;
-    let max_w = c.width() - 66.0;
+    let max_w = c.width() - if _app.wallet.is_some() { 230.0 } else { 66.0 };
+    if let Some(wallet) = &_app.wallet {
+        paint_text(
+            p,
+            Pos2::new(c.right() - 22.0, status_y - 0.5),
+            Align2::RIGHT_CENTER,
+            &format!("MiBucks: {}", crate::wallet::format_coins(wallet.coins)),
+            medium(12.6),
+            INK,
+            0.04,
+            f32::INFINITY,
+            None,
+        );
+    }
     match &_app.progress_state {
         ProgressState::Idle => {
             icons::draw_icon(p, Icon::Info, Pos2::new(icon_x, status_y), 14.0, MUTED);

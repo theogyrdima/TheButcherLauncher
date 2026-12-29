@@ -44,10 +44,10 @@ impl ProfileWebView {
         let repaint = egui_ctx.clone();
         let html = build_html();
 
-        // Keep every launcher file inside the single TheButcherLauncher
-        // folder (%APPDATA%\TheButcherLauncher), including the WebView2
-        // profile. A legacy %LOCALAPPDATA%\TheButcherLauncher\webview2 folder
-        // is moved there once if present.
+        // Keep every launcher file inside the single TheButcherLauncher root
+        // folder, including the WebView2 profile. A legacy
+        // %LOCALAPPDATA%\TheButcherLauncher\webview2 folder is moved there
+        // once if present.
         let data_dir = crate::settings::settings_dir().join("webview2");
         if !data_dir.exists() {
             if let Some(local) = std::env::var_os("LOCALAPPDATA") {

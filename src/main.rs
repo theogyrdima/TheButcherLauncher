@@ -17,6 +17,7 @@ mod settings;
 mod snow;
 mod theme;
 mod views;
+mod wallet;
 mod widgets;
 
 use app::{DemoMode, LauncherApp, LaunchOptions, Page, WIN_H, WIN_W};

@@ -6,7 +6,7 @@ use crate::icons::{self, Icon};
 use crate::settings;
 use crate::theme::*;
 use crate::views::chrome;
-use eframe::egui::{self, Align2, Color32, CursorIcon, Pos2, Rect, Sense, Ui, vec2};
+use eframe::egui::{self, Align2, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, vec2};
 
 const DARK: Color32 = Color32::from_rgb(15, 15, 17);
 
@@ -160,6 +160,13 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
         440.0,
         Some(21.0),
     );
+    let meta_line = match app.wallet.as_ref() {
+        Some(wallet) => format!(
+            "{meta_line}  ·  MiBucks: {}",
+            crate::wallet::format_coins(wallet.coins)
+        ),
+        None => meta_line,
+    };
     paint_text(
         &p,
         Pos2::new(x, top + HERO_META_Y),
@@ -433,5 +440,346 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
 
     if active {
         let _ = btn_resp.on_hover_cursor(CursorIcon::PointingHand);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Install dialog ("Выбрать путь установки")
+// ---------------------------------------------------------------------------
+
+fn checkbox_row(
+    ui: &mut Ui,
+    p: &egui::Painter,
+    left: f32,
+    right: f32,
+    y: f32,
+    id_salt: &str,
+    checked: bool,
+    label: &str,
+) -> bool {
+    let row = Rect::from_min_size(Pos2::new(left, y), vec2(right - left, 26.0));
+    let resp = ui.interact(row, ui.id().with(id_salt), Sense::click());
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(ui.id().with((id_salt, "h")), resp.hovered(), 0.14);
+    let box_r = Rect::from_min_size(Pos2::new(left, y + 4.0), vec2(18.0, 18.0));
+    if checked {
+        p.rect_filled(box_r, cr(5.0), WHITE);
+        icons::draw_icon(p, Icon::Check, box_r.center(), 12.0, DARK);
+    } else {
+        p.rect_filled(box_r, cr(5.0), Color32::from_rgba_unmultiplied(255, 255, 255, 12));
+        let border = mix(
+            Color32::from_rgba_unmultiplied(255, 255, 255, 46),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 100),
+            hover,
+        );
+        p.rect_stroke(box_r, cr(5.0), Stroke::new(1.0_f32, border), StrokeKind::Inside);
+    }
+    paint_text(
+        p,
+        Pos2::new(left + 28.0, row.center().y - 0.5),
+        Align2::LEFT_CENTER,
+        label,
+        medium(12.8),
+        mix(INK_SOFT, WHITE, 0.35 + hover * 0.4),
+        0.02,
+        f32::INFINITY,
+        None,
+    );
+    let clicked = resp.clicked();
+    let _ = resp.on_hover_cursor(CursorIcon::PointingHand);
+    clicked
+}
+
+pub fn install_dialog(app: &mut LauncherApp, ui: &mut Ui, full: Rect) {
+    let Some(dialog) = app.install_dialog.as_ref() else {
+        return;
+    };
+    let ctx = ui.ctx().clone();
+    let p = ui.painter().clone();
+
+    let mut install_dir = dialog.install_dir.clone();
+    let mut desktop_shortcut = dialog.desktop_shortcut;
+    let mut start_menu_shortcut = dialog.start_menu_shortcut;
+
+    let blocker = ui.interact(
+        full,
+        ui.id().with("install_dialog_block"),
+        Sense::click(),
+    );
+    p.rect_filled(
+        full,
+        cr(22.0),
+        Color32::from_rgba_unmultiplied(8, 6, 11, 150),
+    );
+
+    let panel = Rect::from_center_size(full.center() + vec2(0.0, -4.0), vec2(560.0, 372.0));
+    p.rect_filled(panel, cr(20.0), Color32::from_rgb(18, 18, 21));
+    p.rect_stroke(
+        panel,
+        cr(20.0),
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 28)),
+        StrokeKind::Inside,
+    );
+
+    let pad = 26.0;
+    let left = panel.left() + pad;
+    let right = panel.right() - pad;
+
+    paint_text(
+        &p,
+        Pos2::new(left, panel.top() + 24.0),
+        Align2::LEFT_TOP,
+        "Выбрать путь установки",
+        bold(21.0),
+        WHITE,
+        -0.2,
+        f32::INFINITY,
+        None,
+    );
+
+    let close_rect = Rect::from_min_size(Pos2::new(right - 30.0, panel.top() + 18.0), vec2(30.0, 30.0));
+    let close_resp = ui.interact(close_rect, ui.id().with("install_dialog_close"), Sense::click());
+    let close_h = ctx.animate_bool_with_time(
+        ui.id().with("install_dialog_close_h"),
+        close_resp.hovered(),
+        0.14,
+    );
+    if close_h > 0.004 {
+        p.rect_filled(
+            close_rect,
+            cr(9.0),
+            Color32::from_rgba_unmultiplied(255, 255, 255, (close_h * 22.0).round() as u8),
+        );
+    }
+    icons::draw_icon(&p, Icon::Close, close_rect.center(), 15.0, mix(MUTED, WHITE, close_h));
+    let close_clicked = close_resp.clicked();
+    let _ = close_resp.on_hover_cursor(CursorIcon::PointingHand);
+
+    // Path field with the pre-selected folder and "Изменить".
+    let path_box = Rect::from_min_size(Pos2::new(left, panel.top() + 68.0), vec2(right - left, 46.0));
+    p.rect_filled(path_box, cr(12.0), Color32::from_rgb(11, 11, 13));
+    p.rect_stroke(
+        path_box,
+        cr(12.0),
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 24)),
+        StrokeKind::Inside,
+    );
+
+    let dir_text = install_dir.display().to_string();
+    let drive = if dir_text.len() >= 2 && dir_text.as_bytes()[1] == b':' {
+        dir_text[..2].to_uppercase()
+    } else {
+        String::new()
+    };
+    let mut text_left = path_box.left() + 14.0;
+    if !drive.is_empty() {
+        let badge = Rect::from_min_size(
+            Pos2::new(path_box.left() + 12.0, path_box.center().y - 11.0),
+            vec2(34.0, 22.0),
+        );
+        p.rect_filled(badge, cr(6.0), Color32::from_rgba_unmultiplied(255, 255, 255, 20));
+        paint_text(
+            &p,
+            badge.center() + vec2(0.0, -0.5),
+            Align2::CENTER_CENTER,
+            &drive,
+            medium(10.5),
+            WHITE,
+            0.04,
+            f32::INFINITY,
+            None,
+        );
+        text_left = badge.right() + 10.0;
+    }
+
+    let change_rect = Rect::from_min_size(
+        Pos2::new(path_box.right() - 102.0, path_box.top() + 5.0),
+        vec2(92.0, 36.0),
+    );
+    let change_resp = ui.interact(change_rect, ui.id().with("install_dialog_change"), Sense::click());
+    let change_h = ctx.animate_bool_with_time(
+        ui.id().with("install_dialog_change_h"),
+        change_resp.hovered(),
+        0.14,
+    );
+    if change_h > 0.004 {
+        p.rect_filled(
+            change_rect,
+            cr(9.0),
+            Color32::from_rgba_unmultiplied(255, 255, 255, (change_h * 20.0).round() as u8),
+        );
+    }
+    paint_text(
+        &p,
+        change_rect.center() + vec2(0.0, -0.5),
+        Align2::CENTER_CENTER,
+        "Изменить",
+        medium(12.6),
+        mix(INK_SOFT, WHITE, change_h),
+        0.02,
+        f32::INFINITY,
+        None,
+    );
+    let change_clicked = change_resp.clicked();
+    let _ = change_resp.on_hover_cursor(CursorIcon::PointingHand);
+
+    let path_max = (change_rect.left() - 10.0 - text_left).max(40.0);
+    let path_text = ellipsize_middle(&p, &dir_text, medium(12.8), path_max);
+    paint_text(
+        &p,
+        Pos2::new(text_left, path_box.center().y - 0.5),
+        Align2::LEFT_CENTER,
+        &path_text,
+        medium(12.8),
+        WHITE,
+        0.0,
+        f32::INFINITY,
+        None,
+    );
+
+    // Game files summary.
+    let info = Rect::from_min_size(Pos2::new(left, path_box.bottom() + 14.0), vec2(right - left, 78.0));
+    p.rect_filled(info, cr(13.0), Color32::from_rgb(22, 22, 25));
+    p.rect_stroke(
+        info,
+        cr(13.0),
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 14)),
+        StrokeKind::Inside,
+    );
+    icons::draw_icon(&p, Icon::Folder, Pos2::new(info.left() + 20.0, info.top() + 22.0), 14.0, INK_SOFT);
+    paint_text(
+        &p,
+        Pos2::new(info.left() + 36.0, info.top() + 22.0),
+        Align2::LEFT_CENTER,
+        "Файлы игры",
+        semibold(13.2),
+        WHITE,
+        0.02,
+        f32::INFINITY,
+        None,
+    );
+    let right_label = match &app.latest_manifest {
+        Some(m) => {
+            let size = if m.size > 0 {
+                settings::format_size(m.size)
+            } else {
+                String::new()
+            };
+            if size.is_empty() {
+                format!("MiStrike {}", m.clean_version())
+            } else {
+                format!("MiStrike {} · {}", m.clean_version(), size)
+            }
+        }
+        None => "MiStrike".to_owned(),
+    };
+    paint_text(
+        &p,
+        Pos2::new(info.right() - 16.0, info.top() + 22.0),
+        Align2::RIGHT_CENTER,
+        &right_label,
+        medium(11.8),
+        INK_SOFT,
+        0.02,
+        f32::INFINITY,
+        None,
+    );
+    paint_text(
+        &p,
+        Pos2::new(info.left() + 36.0, info.top() + 48.0),
+        Align2::LEFT_CENTER,
+        "Полная сборка · загрузка с Google Drive",
+        text(11.2),
+        MUTED,
+        0.03,
+        f32::INFINITY,
+        None,
+    );
+
+    // Shortcut options.
+    let mut row_y = info.bottom() + 14.0;
+    if checkbox_row(
+        ui,
+        &p,
+        left,
+        right,
+        row_y,
+        "install_dialog_cb_desktop",
+        desktop_shortcut,
+        "Добавить ярлык на рабочий стол",
+    ) {
+        desktop_shortcut = !desktop_shortcut;
+    }
+    row_y += 32.0;
+    if checkbox_row(
+        ui,
+        &p,
+        left,
+        right,
+        row_y,
+        "install_dialog_cb_start",
+        start_menu_shortcut,
+        "Добавить ярлык в меню «Пуск»",
+    ) {
+        start_menu_shortcut = !start_menu_shortcut;
+    }
+
+    // Start installation button.
+    let btn_w = 208.0;
+    let btn_h = 44.0;
+    let start_rect = Rect::from_min_size(
+        Pos2::new(right - btn_w, panel.bottom() - 22.0 - btn_h),
+        vec2(btn_w, btn_h),
+    );
+    let start_resp = ui.interact(start_rect, ui.id().with("install_dialog_start"), Sense::click());
+    let start_h = ctx.animate_bool_with_time(
+        ui.id().with("install_dialog_start_h"),
+        start_resp.hovered(),
+        0.14,
+    );
+    let start_press = ctx.animate_bool_with_time(
+        ui.id().with("install_dialog_start_p"),
+        start_resp.is_pointer_button_down_on(),
+        0.07,
+    );
+    let r = start_rect.shrink(start_press * 1.2);
+    p.rect_filled(r, cr(22.0), GAME_ACCENT);
+    if start_h > 0.004 {
+        p.rect_filled(
+            r,
+            cr(22.0),
+            Color32::from_rgba_unmultiplied(0, 0, 0, (start_h * 40.0).round() as u8),
+        );
+    }
+    paint_text(
+        &p,
+        Pos2::new(r.center().x, r.center().y - 0.5),
+        Align2::CENTER_CENTER,
+        "Начать установку",
+        semibold(14.4),
+        WHITE,
+        0.06,
+        f32::INFINITY,
+        None,
+    );
+    let start_clicked = start_resp.clicked();
+    let _ = start_resp.on_hover_cursor(CursorIcon::PointingHand);
+
+    if let Some(d) = app.install_dialog.as_mut() {
+        d.install_dir = install_dir;
+        d.desktop_shortcut = desktop_shortcut;
+        d.start_menu_shortcut = start_menu_shortcut;
+    }
+    let pointer = ctx.input(|i| i.pointer.interact_pos());
+    let outside = blocker.clicked() && pointer.map(|pos| !panel.contains(pos)).unwrap_or(false);
+    if close_clicked || outside {
+        app.install_dialog = None;
+        return;
+    }
+    if change_clicked {
+        app.choose_install_folder(&ctx);
+    } else if start_clicked {
+        app.start_install(&ctx);
     }
 }

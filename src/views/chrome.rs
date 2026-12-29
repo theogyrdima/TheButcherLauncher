@@ -188,18 +188,17 @@ pub fn paint_toast(p: &egui::Painter, main: Rect, toast: &Toast, age: f32, _time
     let y = main.top() + 18.0 - slide_in - fade_out * 16.0;
     let rect = Rect::from_min_size(Pos2::new(main.center().x - w * 0.5, y), vec2(w, h));
 
-    // Translucent plum glass (same tint as the Home sidebar / matte-glass panels)
-    // with white icon and text, no coloured accent bar.
-    let glass = Color32::from_rgb(48, 36, 46);
-    p.rect_filled(rect, cr(13.0), with_alpha_f(glass, alpha * 0.82));
+    // Dark translucent plum glass, same tone as the Home sidebar, with a white
+    // icon and text and no coloured accent bar.
+    let glass = Color32::from_rgb(28, 22, 28);
+    p.rect_filled(rect, cr(13.0), with_alpha_f(glass, alpha * 0.90));
 
-    let icon_c = Pos2::new(rect.left() + 28.0, rect.center().y);
-    p.circle_filled(icon_c, 12.5, with_alpha_f(WHITE, alpha * 0.12));
-    icons::draw_icon(p, toast.kind.icon(), icon_c, 13.0, with_alpha_f(WHITE, alpha));
+    let icon_c = Pos2::new(rect.left() + 26.0, rect.center().y);
+    icons::draw_icon(p, toast.kind.icon(), icon_c, 15.0, with_alpha_f(WHITE, alpha));
 
     paint_text(
         p,
-        Pos2::new(rect.left() + 50.0, rect.center().y - 1.0),
+        Pos2::new(rect.left() + 46.0, rect.center().y - 1.0),
         Align2::LEFT_CENTER,
         &text,
         font,
@@ -215,7 +214,7 @@ pub fn paint_toast(p: &egui::Painter, main: Rect, toast: &Toast, age: f32, _time
             Pos2::new(rect.left() + 14.0, rect.bottom() - 3.0),
             vec2((w - 28.0) * remain, 2.0),
         );
-        p.rect_filled(line, cr(1.0), with_alpha_f(WHITE, alpha * 0.42));
+        p.rect_filled(line, cr(1.0), with_alpha_f(WHITE, alpha * 0.35));
     }
 }
 

@@ -460,6 +460,22 @@ pub fn progress_payload(reg_bytes: &[u8]) -> Value {
     })
 }
 
+/// Adds the explicit MiBucks wallet fields (reported by the game) next to the
+/// registry snapshot so the balance is directly readable in TheButcherID.
+pub fn progress_payload_with_wallet(
+    reg_bytes: &[u8],
+    wallet: Option<&crate::wallet::WalletInfo>,
+) -> Value {
+    let mut payload = progress_payload(reg_bytes);
+    if let Some(wallet) = wallet {
+        payload["coins"] = json!(wallet.coins.max(0));
+        payload["skin"] = json!(wallet.skin);
+        payload["unlocked_mask"] = json!(wallet.unlocked_mask);
+        payload["wallet_updated_at"] = json!(wallet.updated_at);
+    }
+    payload
+}
+
 pub fn progress_bytes(value: &Value) -> Result<Vec<u8>, String> {
     if let Some(format) = value.get("format").and_then(Value::as_str) {
         if format != "windows-reg" {

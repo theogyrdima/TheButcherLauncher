@@ -12,6 +12,7 @@ use crate::snow;
 use crate::theme;
 use crate::theme::*;
 use crate::views;
+use crate::wallet;
 use eframe::egui::{self, Color32, Context, Pos2, Rect, Sense, Vec2, ViewportCommand, vec2};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -252,6 +253,14 @@ pub enum UpdateCheckKind {
     Install,
 }
 
+/// In-app "Выбрать путь установки" dialog shown before installing a missing game.
+#[derive(Clone, Debug)]
+pub struct InstallDialog {
+    pub install_dir: PathBuf,
+    pub desktop_shortcut: bool,
+    pub start_menu_shortcut: bool,
+}
+
 pub struct DownloadTask {
     pub manifest: game_update::GameManifest,
     pub phase: DownloadPhase,
@@ -300,6 +309,8 @@ pub struct ProgressOutcome {
     pub profile: AccountProfile,
     pub result: Result<SyncResultKind, String>,
     pub synced_settings: Option<cloud::SyncedSettings>,
+    /// Latest MiBucks wallet snapshot (from the game's file or the registry).
+    pub wallet: Option<wallet::WalletInfo>,
 }
 
 pub struct LauncherApp {
@@ -378,6 +389,7 @@ pub struct LauncherApp {
     pub backup_rx: Option<Receiver<Result<(), String>>>,
     pub restore_rx: Option<Receiver<Result<game_backup::RestoreReport, String>>>,
     pub shortcut_rx: Option<Receiver<Result<(), String>>>,
+    pub shortcut_done_toast: String,
     pub backup_force: bool,
 
     // Automatic game download / update (Google Drive via update.json)
@@ -387,6 +399,11 @@ pub struct LauncherApp {
     /// Newer version found by the periodic check: the Home primary button
     /// switches from «Запустить» to «Обновить».
     pub available_update: Option<game_update::GameManifest>,
+    /// Last manifest fetched from update.json (version/size for the install dialog).
+    pub latest_manifest: Option<game_update::GameManifest>,
+    pub install_dialog: Option<InstallDialog>,
+    pub pending_desktop_shortcut: bool,
+    pub pending_start_menu_shortcut: bool,
     pub download: Option<DownloadTask>,
 
     // Account: saved profile, OAuth client settings and active sign-in flow
@@ -399,6 +416,9 @@ pub struct LauncherApp {
     pub account_error: Option<String>,
     pub sign_in: Option<SignInTask>,
     pub account_preview: bool,
+    /// Latest MiBucks balance reported by the game (wallet file / registry).
+    pub wallet: Option<wallet::WalletInfo>,
+    pub wallet_poll_at: Instant,
     pub progress_state: ProgressState,
     pub progress_rx: Option<Receiver<Result<ProgressOutcome, String>>>,
     pub progress_owner: String,
@@ -571,11 +591,16 @@ impl LauncherApp {
             backup_rx: None,
             restore_rx: None,
             shortcut_rx: None,
+            shortcut_done_toast: String::new(),
             backup_force: false,
             update_check_rx: None,
             update_check_kind: UpdateCheckKind::Passive,
             last_update_check: None,
             available_update: None,
+            latest_manifest: None,
+            install_dialog: None,
+            pending_desktop_shortcut: false,
+            pending_start_menu_shortcut: false,
             download: None,
 
             account,
@@ -587,6 +612,8 @@ impl LauncherApp {
             account_error: None,
             sign_in,
             account_preview,
+            wallet: if preview_kind.is_empty() { wallet::read_wallet() } else { None },
+            wallet_poll_at: Instant::now(),
             progress_state: ProgressState::Idle,
             progress_rx: None,
             progress_owner: String::new(),
@@ -879,6 +906,8 @@ impl LauncherApp {
                     format!("Игра завершилась с кодом {code} · {dur}"),
                 ),
             }
+            // Pick up the wallet balance the game just wrote before uploading it.
+            self.wallet = wallet::read_wallet();
             // Save MiStrike progress to the signed-in account after every game session.
             if self.account.is_some() && self.sign_in.is_none() {
                 self.start_progress_sync(ProgressOp::Upload, ctx);
@@ -1144,6 +1173,11 @@ impl LauncherApp {
     }
 
     pub fn create_desktop_shortcut(&mut self, ctx: &Context) {
+        self.create_shortcuts_with(ctx, true, false);
+    }
+
+    /// Creates MiStrike shortcuts on the desktop and/or in the Start menu.
+    fn create_shortcuts_with(&mut self, ctx: &Context, desktop: bool, start_menu: bool) {
         let clean = settings::clean_path(&self.settings.game_path);
         if !Path::new(&clean).is_file() {
             self.close_game_menu();
@@ -1156,15 +1190,27 @@ impl LauncherApp {
         }
         let script = r#"
 $ErrorActionPreference = 'Stop'
-$desktop = $env:THE_BUTCHER_DESKTOP_DIR
-if ([string]::IsNullOrWhiteSpace($desktop)) { $desktop = [Environment]::GetFolderPath('Desktop') }
-$lnk = Join-Path $desktop 'MiStrike.lnk'
+$target = $env:THE_BUTCHER_SHORTCUT_TARGET
 $ws = New-Object -ComObject WScript.Shell
-$s = $ws.CreateShortcut($lnk)
-$s.TargetPath = $env:THE_BUTCHER_SHORTCUT_TARGET
-$s.WorkingDirectory = Split-Path $env:THE_BUTCHER_SHORTCUT_TARGET
-$s.IconLocation = $env:THE_BUTCHER_SHORTCUT_TARGET + ',0'
-$s.Save()
+function New-Lnk([string]$lnk) {
+  $s = $ws.CreateShortcut($lnk)
+  $s.TargetPath = $target
+  $s.WorkingDirectory = Split-Path $target
+  $s.IconLocation = $target + ',0'
+  $s.Save()
+}
+if ($env:THE_BUTCHER_SHORTCUT_DESKTOP -eq '1') {
+  $desktop = $env:THE_BUTCHER_DESKTOP_DIR
+  if ([string]::IsNullOrWhiteSpace($desktop)) { $desktop = [Environment]::GetFolderPath('Desktop') }
+  New-Lnk (Join-Path $desktop 'MiStrike.lnk')
+}
+if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
+  $programs = $env:THE_BUTCHER_PROGRAMS_DIR
+  if ([string]::IsNullOrWhiteSpace($programs)) { $programs = [Environment]::GetFolderPath('Programs') }
+  $dir = Join-Path $programs 'TheButcherLauncher'
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  New-Lnk (Join-Path $dir 'MiStrike.lnk')
+}
 "#;
         let mut cmd = Command::new("powershell");
         cmd.args([
@@ -1176,22 +1222,42 @@ $s.Save()
             script,
         ])
         .env("THE_BUTCHER_SHORTCUT_TARGET", &clean)
+        .env("THE_BUTCHER_SHORTCUT_DESKTOP", if desktop { "1" } else { "0" })
+        .env("THE_BUTCHER_SHORTCUT_START", if start_menu { "1" } else { "0" })
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-        if let Ok(desktop) = std::env::var("THE_BUTCHER_DESKTOP_DIR") {
-            cmd.env("THE_BUTCHER_DESKTOP_DIR", desktop);
+        if let Ok(desktop_dir) = std::env::var("THE_BUTCHER_DESKTOP_DIR") {
+            cmd.env("THE_BUTCHER_DESKTOP_DIR", desktop_dir);
+        }
+        if let Ok(programs_dir) = std::env::var("THE_BUTCHER_PROGRAMS_DIR") {
+            cmd.env("THE_BUTCHER_PROGRAMS_DIR", programs_dir);
         }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000);
         }
+        let (working_toast, done_toast) = match (desktop, start_menu) {
+            (true, true) => (
+                "Создаю ярлыки…",
+                "Ярлыки MiStrike добавлены: рабочий стол и меню «Пуск»",
+            ),
+            (false, true) => (
+                "Создаю ярлык…",
+                "Ярлык MiStrike добавлен в меню «Пуск»",
+            ),
+            _ => (
+                "Создаю ярлык…",
+                "Ярлык MiStrike добавлен на рабочий стол",
+            ),
+        };
         self.close_game_menu();
         match cmd.spawn() {
             Ok(mut child) => {
                 let (tx, rx) = mpsc::channel();
                 self.shortcut_rx = Some(rx);
+                self.shortcut_done_toast = done_toast.to_owned();
                 std::thread::spawn(move || {
                     let res = match child.wait() {
                         Ok(st) if st.success() => Ok(()),
@@ -1200,7 +1266,7 @@ $s.Save()
                     };
                     let _ = tx.send(res);
                 });
-                self.toast(ToastKind::Info, "Создаю ярлык на рабочем столе…".to_owned());
+                self.toast(ToastKind::Info, working_toast.to_owned());
             }
             Err(e) => self.toast(ToastKind::Error, format!("Не удалось создать ярлык: {e}")),
         }
@@ -1213,31 +1279,50 @@ $s.Save()
     }
 
     /// Called by the Home primary button when the game is not installed:
-    /// shows a folder picker (default `...\TheButcherLauncher\Library\MiStrike`
-    /// on C:), remembers the chosen folder and starts downloading the game.
+    /// opens the in-app install dialog with the default folder
+    /// `...\TheButcherLauncher\Library\MiStrike` already selected.
     pub fn begin_install(&mut self, ctx: &Context) {
         if self.screenshot.is_some() || self.download.is_some() {
             return;
         }
-        let default_dir = settings::preferred_game_dir();
-        let _ = std::fs::create_dir_all(&default_dir);
-        let start_dir = if default_dir.is_dir() {
-            default_dir
+        let _ = std::fs::create_dir_all(settings::library_dir());
+        self.install_dialog = Some(InstallDialog {
+            install_dir: settings::preferred_game_dir(),
+            desktop_shortcut: true,
+            start_menu_shortcut: true,
+        });
+        ctx.request_repaint();
+    }
+
+    /// "Изменить" in the install dialog: opens the folder picker.
+    pub fn choose_install_folder(&mut self, ctx: &Context) {
+        let Some(current) = self.install_dialog.as_ref().map(|d| d.install_dir.clone()) else {
+            return;
+        };
+        let _ = std::fs::create_dir_all(&current);
+        let start = if current.is_dir() {
+            current
         } else {
             settings::library_dir()
         };
-        let _ = std::fs::create_dir_all(&start_dir);
-        let Some(picked) = rfd::FileDialog::new()
-            .set_title("Куда установить MiStrike?")
-            .set_directory(&start_dir)
+        if let Some(picked) = rfd::FileDialog::new()
+            .set_title("Выберите папку для установки MiStrike")
+            .set_directory(&start)
             .pick_folder()
-        else {
-            ctx.request_repaint();
+        {
+            if let Some(dialog) = self.install_dialog.as_mut() {
+                dialog.install_dir = settings::install_dir_from_pick(&picked);
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    /// "Начать установку" in the install dialog.
+    pub fn start_install(&mut self, ctx: &Context) {
+        let Some(dialog) = self.install_dialog.take() else {
             return;
         };
-        // The chosen folder is the library (or the existing MiStrike folder);
-        // the game itself always lives in `<library>\MiStrike`.
-        let install_dir = settings::install_dir_from_pick(&picked);
+        let install_dir = dialog.install_dir;
         if let Err(e) = std::fs::create_dir_all(&install_dir) {
             self.toast(
                 ToastKind::Error,
@@ -1246,6 +1331,8 @@ $s.Save()
             ctx.request_repaint();
             return;
         }
+        self.pending_desktop_shortcut = dialog.desktop_shortcut;
+        self.pending_start_menu_shortcut = dialog.start_menu_shortcut;
         self.settings.game_path = install_dir.join("MiStrike.exe").display().to_string();
         self.settings_dirty = true;
         self.settings_changed_at = Some(Instant::now());
@@ -1332,6 +1419,7 @@ $s.Save()
     }
 
     fn handle_manifest(&mut self, manifest: game_update::GameManifest, ctx: &Context) {
+        self.latest_manifest = Some(manifest.clone());
         let kind = self.update_check_kind;
         let valid = self.check.is_valid();
         let local = game_update::installed_version();
@@ -1527,6 +1615,13 @@ $s.Save()
                 self.backup_force = true;
                 self.backup_for = None;
                 self.kick_backup();
+                let desktop_shortcut = self.pending_desktop_shortcut;
+                let start_menu_shortcut = self.pending_start_menu_shortcut;
+                self.pending_desktop_shortcut = false;
+                self.pending_start_menu_shortcut = false;
+                if desktop_shortcut || start_menu_shortcut {
+                    self.create_shortcuts_with(ctx, desktop_shortcut, start_menu_shortcut);
+                }
                 self.flash = 0.6;
                 self.toast(ToastKind::Success, format!("MiStrike {version} установлена"));
             }
@@ -1598,13 +1693,22 @@ $s.Save()
         }
         if let Some(rx) = self.shortcut_rx.take() {
             match rx.try_recv() {
-                Ok(Ok(())) => self.toast(
-                    ToastKind::Success,
-                    "Ярлык MiStrike добавлен на рабочий стол".to_owned(),
-                ),
-                Ok(Err(e)) => self.toast(ToastKind::Error, format!("Не удалось создать ярлык: {e}")),
+                Ok(Ok(())) => {
+                    let msg = if self.shortcut_done_toast.is_empty() {
+                        "Ярлык MiStrike создан".to_owned()
+                    } else {
+                        std::mem::take(&mut self.shortcut_done_toast)
+                    };
+                    self.toast(ToastKind::Success, msg);
+                }
+                Ok(Err(e)) => {
+                    self.shortcut_done_toast.clear();
+                    self.toast(ToastKind::Error, format!("Не удалось создать ярлык: {e}"));
+                }
                 Err(mpsc::TryRecvError::Empty) => self.shortcut_rx = Some(rx),
-                Err(mpsc::TryRecvError::Disconnected) => {}
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.shortcut_done_toast.clear();
+                }
             }
         }
         if let Some(rx) = self.restore_rx.take() {
@@ -1861,6 +1965,7 @@ $s.Save()
         match result {
             Ok(outcome) => {
                 let mut save_error: Option<String> = None;
+                self.wallet = outcome.wallet.clone();
                 if let Some(profile) = self.account.as_mut() {
                     let changed = profile.access_token != outcome.profile.access_token
                         || profile.refresh_token != outcome.profile.refresh_token
@@ -2209,6 +2314,13 @@ $s.Save()
         if self.screenshot.is_some() {
             return;
         }
+        if self.install_dialog.is_some() {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.install_dialog = None;
+                ctx.request_repaint();
+            }
+            return;
+        }
         // Rebinding mode: the next pressed key becomes the shortcut (Esc cancels).
         if let Some(action) = self.capture_hotkey {
             let pressed: Vec<egui::Key> = ctx.input(|i| {
@@ -2375,6 +2487,26 @@ impl eframe::App for LauncherApp {
         self.maybe_auto_check_updates(ctx);
         self.poll_account(ctx);
         self.poll_progress();
+        // The game writes its MiBucks wallet while running: pick up fresh values.
+        if self.wallet_poll_at.elapsed().as_secs_f32() >= 2.0 {
+            self.wallet_poll_at = Instant::now();
+            if !self.account_preview && self.screenshot.is_none() {
+                if let Some(fresh) = wallet::read_file() {
+                    let changed = self
+                        .wallet
+                        .as_ref()
+                        .map(|old| {
+                            old.coins != fresh.coins
+                                || old.skin != fresh.skin
+                                || old.unlocked_mask != fresh.unlocked_mask
+                        })
+                        .unwrap_or(true);
+                    if changed {
+                        self.wallet = Some(fresh);
+                    }
+                }
+            }
+        }
         #[cfg(windows)]
         self.pump_profile_webview(ctx);
 
@@ -2510,6 +2642,9 @@ impl eframe::App for LauncherApp {
                 // Popup game menu ("..." button on Home).
                 views::chrome::game_menu(self, ui, full);
 
+                // Install path dialog (before installing a missing game).
+                views::home::install_dialog(self, ui, full);
+
                 // Festive garland across the whole window (left edge to right edge),
                 // drawn last so it hangs above every interface element.
                 fx::paint_garland(
@@ -2571,7 +2706,9 @@ fn run_progress_sync(
             ),
             ProgressOp::Upload => {
                 let bytes = cloud::export_progress()?;
-                let payload = cloud::progress_payload(&bytes);
+                let account_wallet = wallet::wallet_for_account(&profile.id);
+                let payload =
+                    cloud::progress_payload_with_wallet(&bytes, account_wallet.as_ref());
                 cloud::upload_doc(&mut profile, cloud::PROGRESS_KEY, &payload, None)?;
                 let cloud_settings = cloud::SyncedSettings::from_settings(&local_settings);
                 cloud::upload_doc(
@@ -2589,6 +2726,7 @@ fn run_progress_sync(
         profile,
         result,
         synced_settings,
+        wallet: wallet::read_wallet(),
     })
 }
 
@@ -2597,7 +2735,8 @@ fn upload_local_progress(
     bytes: &[u8],
     base_version: Option<i64>,
 ) -> Result<SyncResultKind, String> {
-    let payload = cloud::progress_payload(bytes);
+    let account_wallet = wallet::wallet_for_account(&profile.id);
+    let payload = cloud::progress_payload_with_wallet(bytes, account_wallet.as_ref());
     match cloud::upload_doc(profile, cloud::PROGRESS_KEY, &payload, base_version)? {
         cloud::UploadResult::Saved { .. } => Ok(SyncResultKind::Uploaded { at: now_unix() }),
         cloud::UploadResult::Conflict { .. } => {
@@ -2606,6 +2745,7 @@ fn upload_local_progress(
                 Some(doc) => {
                     let bytes = cloud::progress_bytes(&doc.value)?;
                     cloud::import_progress(&bytes)?;
+                    wallet::invalidate_file();
                     Ok(SyncResultKind::Downloaded {
                         at: cloud::downloaded_at(&doc),
                     })
@@ -2638,6 +2778,7 @@ fn auto_sync_cloud(
             } else if cloud_ts > local_progress_ts {
                 // Cloud copy is newer (for example progress played on another PC).
                 cloud::import_progress(&cloud_bytes)?;
+                wallet::invalidate_file();
                 SyncResultKind::Downloaded { at: cloud_ts }
             } else {
                 // Local registry was modified later (game just finished here).
@@ -2647,6 +2788,7 @@ fn auto_sync_cloud(
         (Some(doc), None) => {
             let cloud_bytes = cloud::progress_bytes(&doc.value)?;
             cloud::import_progress(&cloud_bytes)?;
+            wallet::invalidate_file();
             SyncResultKind::Downloaded {
                 at: cloud::downloaded_at(&doc),
             }
