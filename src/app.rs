@@ -398,6 +398,10 @@ pub struct LauncherApp {
     pub profile_webview_failed: bool,
     #[cfg(windows)]
     pub profile_webview_shown: bool,
+    /// Frames the signed-in Account page has been fully settled (used to
+    /// reveal the WebView2 card over a clean previous frame).
+    #[cfg(windows)]
+    pub account_settle_frames: u8,
 }
 
 impl LauncherApp {
@@ -580,6 +584,8 @@ impl LauncherApp {
             profile_webview_failed: false,
             #[cfg(windows)]
             profile_webview_shown: false,
+            #[cfg(windows)]
+            account_settle_frames: 0,
 
             screenshot: opts.screenshot.map(|path| ScreenshotJob {
                 path,
@@ -2027,19 +2033,25 @@ $s.Save()
             .as_ref()
             .map(|profile| crate::profile_webview::profile_payload(profile, confirm_preview));
 
-        // The card is shown immediately when Account opens and follows the
-        // page slide, instead of waiting for the transition to finish.
-        let visible_rect = if signed_in
+        // Wait for the Account page transition to finish and for one clean
+        // settled frame to be presented before revealing the transparent
+        // WebView2 child. Showing it earlier (mid-transition or in the same
+        // frame the previous page disappears) lets its transparent margins
+        // pick up the old page (game art / Help / Settings) behind the card.
+        // The loading placeholder in `views/account.rs` covers this short wait.
+        let can_show = signed_in
             && on_account
+            && self.page_anim >= 1.0
             && !minimized
             && !self.game_menu_open
-            && !screenshot
-        {
-            let eased = ease_out_cubic(self.page_anim.min(1.0));
-            let shift_x = (1.0 - eased) * 18.0 * self.page_dir;
-            let card = views::account::card_rects_for(main_area())
-                .0
-                .translate(vec2(shift_x, 0.0));
+            && !screenshot;
+        if can_show {
+            self.account_settle_frames = self.account_settle_frames.saturating_add(1).min(3);
+        } else {
+            self.account_settle_frames = 0;
+        }
+        let visible_rect = if can_show && self.account_settle_frames >= 2 {
+            let card = views::account::card_rects_for(main_area()).0;
             Some(card.expand2(vec2(
                 crate::profile_webview::MARGIN_X,
                 crate::profile_webview::MARGIN_Y,
