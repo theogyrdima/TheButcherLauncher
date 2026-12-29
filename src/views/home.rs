@@ -8,7 +8,7 @@ use crate::theme::*;
 use crate::views::chrome;
 use eframe::egui::{self, Align2, Color32, CursorIcon, Pos2, Rect, Sense, Ui, vec2};
 
-const DARK: Color32 = Color32::from_rgb(13, 22, 33);
+const DARK: Color32 = Color32::from_rgb(15, 15, 17);
 
 pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
     let now = app.time;
@@ -136,7 +136,7 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
         Align2::LEFT_TOP,
         &desc,
         text(14.0),
-        Color32::from_rgb(208, 220, 233),
+        Color32::from_rgb(214, 215, 220),
         0.08,
         440.0,
         Some(21.0),
@@ -147,7 +147,7 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
         Align2::LEFT_TOP,
         &meta_line,
         medium(11.6),
-        Color32::from_rgb(172, 192, 212),
+        Color32::from_rgb(180, 183, 190),
         0.25,
         f32::INFINITY,
         None,

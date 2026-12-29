@@ -83,8 +83,8 @@ impl<'a> Button<'a> {
                         Color32::from_rgba_unmultiplied(0, 0, 0, (hover_t * 52.0).round() as u8),
                     );
                 }
-                text_color = Color32::from_rgb(13, 22, 33);
-                icon_color = Color32::from_rgb(13, 22, 33);
+                text_color = Color32::from_rgb(15, 15, 17);
+                icon_color = Color32::from_rgb(15, 15, 17);
             }
         }
 
@@ -141,11 +141,11 @@ pub fn text_input(
     let base = if invalid {
         Color32::from_rgb(40, 19, 24)
     } else {
-        Color32::from_rgb(9, 14, 21)
+        Color32::from_rgb(11, 11, 13)
     };
     let fill = mix(
         base,
-        mix(base, Color32::from_rgb(34, 48, 64), 0.55),
+        mix(base, Color32::from_rgb(38, 38, 43), 0.55),
         focus_t.max(hover_t * 0.45),
     );
     p.rect_filled(rect, cr(radius), fill);
@@ -186,19 +186,19 @@ pub fn option_tile(
     let radius = 12.0_f32.min(rect.height() * 0.5);
 
     let base_fill = mix(SURFACE_2, SURFACE_3, hover_t * 0.7);
-    let fill = mix(base_fill, Color32::from_rgb(48, 63, 82), sel_t);
+    let fill = mix(base_fill, Color32::from_rgb(54, 54, 60), sel_t);
     p.rect_filled(rect, cr(radius), fill);
 
     // Solid round selection dot (no outline).
     let rc = Pos2::new(rect.left() + 19.0, rect.top() + 21.0);
     let dot_col = mix(
-        mix(Color32::from_rgb(52, 68, 88), Color32::from_rgb(84, 104, 128), hover_t),
+        mix(Color32::from_rgb(58, 58, 65), Color32::from_rgb(94, 94, 104), hover_t),
         RED_HOVER,
         sel_t,
     );
     p.circle_filled(rc, 7.0, dot_col);
     if sel_t > 0.01 {
-        p.circle_filled(rc, 3.2 * ease_out_cubic(sel_t), Color32::from_rgb(13, 22, 33));
+        p.circle_filled(rc, 3.2 * ease_out_cubic(sel_t), Color32::from_rgb(15, 15, 17));
     }
 
     paint_text(
@@ -236,9 +236,9 @@ pub fn switch(ui: &mut Ui, rect: Rect, id_salt: &str, on: bool) -> Response {
     let p = ui.painter().clone();
     let radius = rect.height() * 0.5;
 
-    let on_fill = mix(WHITE, Color32::from_rgb(236, 242, 249), hover_t);
+    let on_fill = mix(WHITE, Color32::from_rgb(238, 238, 241), hover_t);
     let fill = mix(
-        mix(SURFACE_3, Color32::from_rgb(52, 68, 86), hover_t),
+        mix(SURFACE_3, Color32::from_rgb(58, 58, 65), hover_t),
         on_fill,
         on_t,
     );
@@ -247,7 +247,7 @@ pub fn switch(ui: &mut Ui, rect: Rect, id_salt: &str, on: bool) -> Response {
     let knob_r = radius - 3.0;
     let kx = rect.left() + radius + ((rect.right() - rect.left()) - radius * 2.0) * ease_out_cubic(on_t);
     let kc = Pos2::new(kx, rect.center().y);
-    let knob_col = mix(Color32::from_rgb(248, 249, 251), Color32::from_rgb(13, 22, 33), on_t);
+    let knob_col = mix(Color32::from_rgb(248, 248, 250), Color32::from_rgb(15, 15, 17), on_t);
     p.circle_filled(kc, knob_r, knob_col);
 
     resp.on_hover_cursor(CursorIcon::PointingHand)

@@ -10,7 +10,7 @@ use crate::widgets::{Button, ButtonVariant};
 use eframe::egui::{self, Align2, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, Ui, vec2};
 
 fn card_fill() -> Color32 {
-    Color32::from_rgb(15, 23, 33)
+    CARD
 }
 
 pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
@@ -64,7 +64,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
             None,
         );
         paint_text(&p, Pos2::new(x + 44.0, sy), Align2::LEFT_TOP, title, semibold(14.0), INK, 0.05, left.width() - 88.0, None);
-        let galley = layout(&p, desc, text(12.3), Color32::from_rgb(156, 171, 189), 0.05, left.width() - 44.0 - 44.0, Some(18.2));
+        let galley = layout(&p, desc, text(12.3), Color32::from_rgb(162, 162, 169), 0.05, left.width() - 44.0 - 44.0, Some(18.2));
         let h = galley.size().y;
         p.galley(Pos2::new(x + 44.0, sy + 24.0), galley, Color32::TRANSPARENT);
         sy += 24.0 + h + 18.0;
@@ -76,7 +76,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         Pos2::new(left.left() + 22.0, (sy + 4.0).min(divider_y - 74.0)),
         vec2(left.width() - 44.0, 64.0),
     );
-    fx::card(&p, callout, 11.0, Color32::from_rgb(22, 32, 44));
+    fx::card(&p, callout, 11.0, Color32::from_rgb(24, 24, 28));
     p.rect_filled(
         Rect::from_min_size(Pos2::new(callout.left() + 1.0, callout.top() + 12.0), vec2(3.0, callout.height() - 24.0)),
         cr(2.0),
@@ -89,7 +89,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         Align2::LEFT_CENTER,
         "Лаунчер не изменяет файлы игры. Если MiStrike.exe запускается вручную, но не из лаунчера, проверьте путь и аргументы запуска.",
         text(11.9),
-        Color32::from_rgb(174, 188, 205),
+        Color32::from_rgb(181, 181, 187),
         0.05,
         callout.width() - 62.0,
         Some(17.4),
@@ -140,7 +140,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         let cap_resp = ui.interact(cap, cap_id, Sense::click());
         let hov = ctx.animate_bool_with_time(cap_id.with("h"), cap_resp.hovered(), 0.14);
         let capturing = app.capture_hotkey == Some(i);
-        let fill = if capturing { WHITE } else { Color32::from_rgb(28, 39, 53) };
+        let fill = if capturing { WHITE } else { Color32::from_rgb(31, 31, 36) };
         p.rect_filled(cap, cr(7.0), fill);
         if hov > 0.004 && !capturing {
             p.rect_filled(cap, cr(7.0), Color32::from_rgba_unmultiplied(0, 0, 0, (hov * 78.0).round() as u8));
@@ -156,7 +156,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
             Align2::CENTER_CENTER,
             &key_label,
             medium(11.0),
-            if capturing { Color32::from_rgb(13, 22, 33) } else { INK_SOFT },
+            if capturing { Color32::from_rgb(15, 15, 17) } else { INK_SOFT },
             0.25,
             f32::INFINITY,
             None,
@@ -262,7 +262,7 @@ fn card_label(p: &egui::Painter, card: Rect, icon: Icon, text: &str) {
 }
 
 fn path_box(p: &egui::Painter, rect: Rect, path: &str) {
-    p.rect_filled(rect, cr(9.0), Color32::from_rgb(9, 14, 21));
+    p.rect_filled(rect, cr(9.0), Color32::from_rgb(11, 11, 13));
     let text = ellipsize_middle(p, path, medium(11.8), rect.width() - 24.0);
     paint_text(
         p,

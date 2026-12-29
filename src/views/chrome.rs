@@ -45,7 +45,7 @@ pub fn page_header(_app: &mut LauncherApp, ui: &mut Ui, rect: Rect, title: &str)
         Icon::Close,
         close_rect.center(),
         19.0,
-        mix(Color32::from_rgb(202, 212, 224), Color32::from_rgb(255, 130, 130), close_h),
+        mix(Color32::from_rgb(208, 208, 213), Color32::from_rgb(255, 130, 130), close_h),
     );
     if close_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
         ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -62,7 +62,7 @@ pub fn page_header(_app: &mut LauncherApp, ui: &mut Ui, rect: Rect, title: &str)
         Icon::Minimize,
         min_rect.center(),
         16.0,
-        mix(Color32::from_rgb(202, 212, 224), WHITE, min_h),
+        mix(Color32::from_rgb(208, 208, 213), WHITE, min_h),
     );
     if min_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
         ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
@@ -91,7 +91,7 @@ pub fn sidebar(app: &mut LauncherApp, ui: &mut Ui, _full: Rect) {
     } else {
         // Settings / Help / Account: black-and-white theme — a near-black matte glass
         // panel over the acrylic-blurred backdrop.
-        p.rect_filled(side, cr(24.0), Color32::from_rgba_unmultiplied(10, 11, 15, 228));
+        p.rect_filled(side, cr(24.0), Color32::from_rgba_unmultiplied(10, 10, 12, 228));
     }
 
     // ---- Brand ------------------------------------------------------------
@@ -125,7 +125,7 @@ pub fn sidebar(app: &mut LauncherApp, ui: &mut Ui, _full: Rect) {
     // and Account stay strictly black-and-white: white active pill with dark content.
     let home_accent = app.page == Page::Home;
     let active_fill = if home_accent { GAME_ACCENT } else { WHITE };
-    let active_ink = if home_accent { WHITE } else { Color32::from_rgb(13, 22, 33) };
+    let active_ink = if home_accent { WHITE } else { Color32::from_rgb(15, 15, 17) };
     let pill = Rect::from_min_size(Pos2::new(NAV_X, app.nav_y), vec2(NAV_W, NAV_H));
     let av_sum: f32 = app.nav_active.iter().sum::<f32>().clamp(0.0, 1.0);
     if av_sum > 0.01 {
@@ -144,7 +144,7 @@ pub fn sidebar(app: &mut LauncherApp, ui: &mut Ui, _full: Rect) {
         let icon_color = mix(mix(MUTED, INK, hover * 0.6), active_ink, active);
         icons::draw_icon(&p, page.icon(), Pos2::new(rect.left() + 24.0, rect.center().y), 17.0, icon_color);
         let text_color = mix(
-            mix(Color32::from_rgb(166, 180, 197), WHITE, hover * 0.65),
+            mix(Color32::from_rgb(174, 174, 181), WHITE, hover * 0.65),
             active_ink,
             active,
         );
@@ -189,12 +189,12 @@ pub fn paint_toast(p: &egui::Painter, main: Rect, toast: &Toast, age: f32, _time
     let y = main.top() + 18.0 - slide_in - fade_out * 16.0;
     let rect = Rect::from_min_size(Pos2::new(main.center().x - w * 0.5, y), vec2(w, h));
 
-    p.rect_filled(rect, cr(13.0), with_alpha_f(Color32::from_rgb(15, 22, 31), alpha));
+    p.rect_filled(rect, cr(13.0), with_alpha_f(Color32::from_rgb(17, 17, 20), alpha));
     let bar = Rect::from_min_size(Pos2::new(rect.left() + 1.0, rect.top() + 11.0), vec2(3.0, h - 22.0));
     p.rect_filled(bar, cr(2.0), with_alpha_f(color, alpha));
 
     let icon_c = Pos2::new(rect.left() + 28.0, rect.center().y);
-    p.circle_filled(icon_c, 12.5, with_alpha_f(mix(Color32::from_rgb(15, 22, 31), color, 0.25), alpha));
+    p.circle_filled(icon_c, 12.5, with_alpha_f(mix(Color32::from_rgb(17, 17, 20), color, 0.25), alpha));
     icons::draw_icon(p, toast.kind.icon(), icon_c, 13.0, with_alpha_f(mix(color, WHITE, 0.45), alpha));
 
     paint_text(

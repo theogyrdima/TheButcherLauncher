@@ -123,9 +123,9 @@ mod win {
                 let mut policy = AccentPolicy {
                     accent_state: ACCENT_ENABLE_ACRYLICBLURBEHIND,
                     accent_flags: 0,
-                    // AABBGGRR — a very light cool-slate tint; the dark theme tint
-                    // itself is painted by the app on top of the blurred backdrop.
-                    gradient_color: 0x1A_1D_14_0D,
+                    // AABBGGRR — a very light neutral-charcoal tint; the dark
+                    // theme tint itself is painted by the app on top of the blur.
+                    gradient_color: 0x1A_0D_0D_0D,
                     animation_id: 0,
                 };
                 let mut data = WindowCompositionAttribData {

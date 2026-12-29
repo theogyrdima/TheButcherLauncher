@@ -18,11 +18,11 @@ const AUX_CARD_H: f32 = 224.0;
 const CARD_GAP: f32 = 12.0;
 
 fn card_fill() -> Color32 {
-    Color32::from_rgb(15, 23, 33)
+    CARD
 }
 
 fn icon_disc_fill() -> Color32 {
-    Color32::from_rgb(24, 34, 48)
+    Color32::from_rgb(28, 28, 33)
 }
 
 /// Fixed card rectangles on the Account page (also used by the snow ledges).
@@ -137,7 +137,7 @@ fn profile_card_ready(app: &LauncherApp) -> bool {
 /// still loading (first startup / sign-in). Disappears as soon as the real
 /// card is composited on top.
 fn profile_loading_card(p: &egui::Painter, c: Rect, time: f32) {
-    fx::card(p, c, 28.0, Color32::from_rgb(21, 22, 27));
+    fx::card(p, c, 28.0, Color32::from_rgb(21, 21, 24));
     p.rect_stroke(
         c,
         28.0,
@@ -284,7 +284,7 @@ fn progress_card(_app: &mut LauncherApp, _ui: &mut Ui, p: &egui::Painter, c: Rec
         Align2::LEFT_TOP,
         "Прогресс MiStrike и переносимые настройки лаунчера хранятся в вашем аккаунте TheButcherID. Синхронизация идёт сама: при входе, при открытии этого раздела и после выхода из игры лаунчер сам определяет, что загрузить, а что сохранить.",
         text(11.8),
-        Color32::from_rgb(153, 168, 186),
+        Color32::from_rgb(160, 161, 167),
         0.04,
         c.width() - 48.0,
         Some(17.5),
@@ -329,7 +329,7 @@ fn signed_out_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rec
         Align2::LEFT_TOP,
         "Откроется браузер TheButcherID. Войдите через Google или Telegram и разрешите доступ — профиль, настройки и прогресс появятся в лаунчере.",
         text(13.2),
-        Color32::from_rgb(160, 175, 193),
+        Color32::from_rgb(166, 167, 173),
         0.05,
         500.0,
         Some(19.5),
@@ -389,11 +389,11 @@ fn signed_out_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rec
     let google_badge = Pos2::new(center.x - 34.0, badge_y);
     p.circle_filled(google_badge, 20.0, card_fill());
     p.circle_filled(google_badge, 18.0, WHITE);
-    icons::draw_icon(p, Icon::Google, google_badge, 19.0, Color32::from_rgb(13, 22, 33));
+    icons::draw_icon(p, Icon::Google, google_badge, 19.0, Color32::from_rgb(15, 15, 17));
     let tg_badge = Pos2::new(center.x + 34.0, badge_y);
     p.circle_filled(tg_badge, 20.0, card_fill());
     p.circle_filled(tg_badge, 18.0, WHITE);
-    icons::draw_icon(p, Icon::Telegram, tg_badge, 19.0, Color32::from_rgb(13, 22, 33));
+    icons::draw_icon(p, Icon::Telegram, tg_badge, 19.0, Color32::from_rgb(15, 15, 17));
 }
 
 // ---------------------------------------------------------------------------
@@ -445,7 +445,7 @@ fn waiting_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) 
         Align2::LEFT_TOP,
         &desc,
         text(13.2),
-        Color32::from_rgb(160, 175, 193),
+        Color32::from_rgb(166, 167, 173),
         0.05,
         520.0,
         Some(19.5),

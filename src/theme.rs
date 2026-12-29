@@ -12,11 +12,16 @@ use std::sync::Arc;
 // Palette — The Butcher black / red / white (+ festive gold & ice accents)
 // ---------------------------------------------------------------------------
 
-pub const BG: Color32 = Color32::from_rgb(10, 15, 22);
-pub const SURFACE: Color32 = Color32::from_rgb(18, 26, 36);
-pub const SURFACE_2: Color32 = Color32::from_rgb(25, 35, 47);
-pub const SURFACE_3: Color32 = Color32::from_rgb(35, 49, 64);
-pub const INPUT_BG: Color32 = Color32::from_rgb(12, 18, 26);
+// Neutral near-black window palette (TheButcherID dark style, no blue cast).
+pub const BG: Color32 = Color32::from_rgb(10, 10, 12);
+pub const SURFACE: Color32 = Color32::from_rgb(18, 18, 20);
+pub const SURFACE_2: Color32 = Color32::from_rgb(25, 25, 28);
+pub const SURFACE_3: Color32 = Color32::from_rgb(37, 37, 41);
+pub const INPUT_BG: Color32 = Color32::from_rgb(12, 12, 14);
+/// Shared near-black fill of every window/card across Settings, Help, Account.
+pub const CARD: Color32 = Color32::from_rgb(15, 15, 17);
+/// Dark label/icon colour on solid white buttons and active pills.
+pub const INK_DARK: Color32 = Color32::from_rgb(15, 15, 17);
 
 // Accent of the selected game (MiStrike) — raspberry #BD1252.
 pub const GAME_ACCENT: Color32 = Color32::from_rgb(0xBD, 0x12, 0x52);
@@ -29,10 +34,10 @@ pub const RED_BRIGHT: Color32 = WHITE;
 pub const RED_HOVER: Color32 = WHITE;
 
 pub const WHITE: Color32 = Color32::from_rgb(255, 255, 255);
-pub const INK: Color32 = Color32::from_rgb(242, 246, 250);
-pub const INK_SOFT: Color32 = Color32::from_rgb(203, 214, 226);
-pub const MUTED: Color32 = Color32::from_rgb(141, 156, 174);
-pub const DIM: Color32 = Color32::from_rgb(97, 114, 133);
+pub const INK: Color32 = Color32::from_rgb(245, 245, 247);
+pub const INK_SOFT: Color32 = Color32::from_rgb(212, 213, 217);
+pub const MUTED: Color32 = Color32::from_rgb(158, 160, 166);
+pub const DIM: Color32 = Color32::from_rgb(113, 115, 122);
 
 pub const GOLD_BRIGHT: Color32 = Color32::from_rgb(243, 220, 180);
 pub const GREEN: Color32 = Color32::from_rgb(126, 216, 169);

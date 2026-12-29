@@ -139,7 +139,7 @@ pub fn brand_tile(p: &Painter, rect: Rect, radius: f32, glow: f32, _time: f32, _
             Icon::Snowflake,
             rect.center(),
             rect.width() * 0.68,
-            Color32::from_rgb(15, 23, 33),
+            Color32::from_rgb(15, 15, 17),
         );
     }
 }

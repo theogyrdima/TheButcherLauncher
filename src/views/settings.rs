@@ -11,7 +11,7 @@ use crate::widgets::{self, Button};
 use eframe::egui::{self, Align2, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, Ui, vec2};
 
 fn card_fill() -> Color32 {
-    Color32::from_rgb(15, 23, 33)
+    CARD
 }
 
 pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
@@ -200,7 +200,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         Align2::LEFT_TOP,
         "Снегопад и гирлянда на главной странице — всегда включены до конца зимы.",
         text(11.5),
-        Color32::from_rgb(153, 168, 186),
+        Color32::from_rgb(160, 161, 167),
         0.05,
         col_w,
         Some(16.5),
@@ -213,7 +213,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         Align2::LEFT_CENTER,
         "Работает всю зиму",
         medium(11.3),
-        Color32::from_rgb(214, 224, 236),
+        Color32::from_rgb(222, 222, 226),
         0.1,
         f32::INFINITY,
         None,
@@ -257,7 +257,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         Align2::LEFT_TOP,
         "Application ID уже встроен в лаунчер. Запустите Discord — статус появится автоматически.",
         text(11.3),
-        Color32::from_rgb(143, 158, 176),
+        Color32::from_rgb(153, 153, 160),
         0.05,
         rcol_w,
         Some(16.2),
@@ -280,7 +280,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
     } else if app.settings_dirty {
         (AMBER, "Сохранение…", mix(AMBER, WHITE, 0.3))
     } else {
-        (GREEN, "Изменения сохраняются автоматически", Color32::from_rgb(146, 160, 178))
+        (GREEN, "Изменения сохраняются автоматически", Color32::from_rgb(157, 157, 164))
     };
     let font = text(11.8);
     let tw = text_width(&p, save_label, font.clone(), 0.05);
@@ -323,7 +323,7 @@ fn link_button(ui: &mut Ui, rect: Rect, id_salt: &str, label: &str) -> egui::Res
     if h > 0.004 {
         p.rect_filled(rect, cr(12.0), Color32::from_rgba_unmultiplied(0, 0, 0, (h * 52.0).round() as u8));
     }
-    let dark = Color32::from_rgb(13, 22, 33);
+    let dark = Color32::from_rgb(15, 15, 17);
     let g = layout(&p, label, medium(12.0), dark, 0.05, f32::INFINITY, None);
     let pos = Pos2::new(
         rect.center().x - g.size().x * 0.5,
