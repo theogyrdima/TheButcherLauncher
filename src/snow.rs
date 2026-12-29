@@ -108,7 +108,7 @@ pub fn ledges_for(page: Page, tag_pill: Option<Rect>) -> Vec<Ledge> {
                 x0: main.left(),
                 x1: main.right(),
                 y: main.top(),
-                radius: 16.0,
+                radius: 22.0,
             });
             out.push(Ledge {
                 x0: aux.left(),

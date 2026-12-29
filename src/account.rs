@@ -166,6 +166,9 @@ pub struct AccountProfile {
     /// Photo URL from TheButcherID (e.g. the Telegram profile photo).
     #[serde(default)]
     pub avatar_url: String,
+    /// TheButcherID account creation timestamp (ISO 8601, "created_at").
+    #[serde(default)]
+    pub thebutcher_created_at: String,
     pub signed_in_at: i64,
     /// Legacy Firebase fields kept for backward-compatible deserialisation.
     #[serde(default)]
@@ -316,6 +319,7 @@ impl AccountProfile {
             picture: String::new(),
             avatar_gradient: 0,
             avatar_url: String::new(),
+            thebutcher_created_at: String::new(),
             signed_in_at: 1_798_400_000,
             firebase_uid: String::new(),
             firebase_refresh: String::new(),
@@ -338,6 +342,7 @@ impl AccountProfile {
             picture: String::new(),
             avatar_gradient: 0,
             avatar_url: String::new(),
+            thebutcher_created_at: String::new(),
             signed_in_at: 1_798_400_000,
             firebase_uid: String::new(),
             firebase_refresh: String::new(),
@@ -361,6 +366,7 @@ impl AccountProfile {
             picture: String::new(),
             avatar_gradient: 0,
             avatar_url: String::new(),
+            thebutcher_created_at: "2026-12-29T12:00:00.000Z".to_owned(),
             signed_in_at: 1_798_400_000,
             firebase_uid: String::new(),
             firebase_refresh: String::new(),
@@ -859,6 +865,12 @@ fn complete_thebutcherid(
         .unwrap_or("")
         .trim()
         .to_owned();
+    let created_at = account
+        .get("created_at")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_owned();
     let now = unix_now();
     Ok(AccountProfile {
         provider: Provider::TheButcherId,
@@ -870,6 +882,7 @@ fn complete_thebutcherid(
         picture: String::new(),
         avatar_gradient,
         avatar_url,
+        thebutcher_created_at: created_at,
         signed_in_at: now,
         firebase_uid: String::new(),
         firebase_refresh: String::new(),
@@ -1143,6 +1156,7 @@ fn parse_google_profile(user: &serde_json::Value) -> Result<AccountProfile, Stri
         picture,
         avatar_gradient: 0,
         avatar_url: String::new(),
+        thebutcher_created_at: String::new(),
         signed_in_at: unix_now(),
         firebase_uid: String::new(),
         firebase_refresh: String::new(),
@@ -1334,6 +1348,7 @@ fn profile_from_telegram_claims(claims: &serde_json::Value) -> Result<AccountPro
             .to_owned(),
         avatar_gradient: 0,
         avatar_url: String::new(),
+        thebutcher_created_at: String::new(),
         signed_in_at: unix_now(),
         firebase_uid: String::new(),
         firebase_refresh: String::new(),

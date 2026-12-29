@@ -366,6 +366,7 @@ pub struct LauncherApp {
     pub window_tex: egui::TextureHandle,
     pub sidebar_glass_tex: egui::TextureHandle,
     pub menu_glass_tex: egui::TextureHandle,
+    pub profile_card_tex: egui::TextureHandle,
 
     // Snow settling on interface panels (sweepable with the cursor)
     pub snow: snow::SnowSystem,
@@ -405,6 +406,7 @@ pub struct LauncherApp {
     pub avatar_tex_aspect: f32,
     pub avatar_request_url: String,
     pub avatar_rx: Option<Receiver<Result<AvatarImage, String>>>,
+    pub logout_confirm_open: bool,
 }
 
 impl LauncherApp {
@@ -501,6 +503,11 @@ impl LauncherApp {
             "menu-glass",
             include_bytes!("../assets/menu_glass.png"),
         );
+        let profile_card_tex = load_texture(
+            &cc.egui_ctx,
+            "profile-card",
+            include_bytes!("../assets/profile_card_bg.png"),
+        );
 
         let mut app = Self {
             page,
@@ -553,6 +560,7 @@ impl LauncherApp {
             window_tex,
             sidebar_glass_tex,
             menu_glass_tex,
+            profile_card_tex,
             snow: snow::SnowSystem::new(),
 
             game_menu_open: false,
@@ -586,6 +594,7 @@ impl LauncherApp {
             avatar_tex_aspect: 1.0,
             avatar_request_url: String::new(),
             avatar_rx: None,
+            logout_confirm_open: false,
 
             screenshot: opts.screenshot.map(|path| ScreenshotJob {
                 path,
@@ -654,6 +663,9 @@ impl LauncherApp {
         if std::env::var_os("THE_BUTCHER_FX_PREVIEW").is_some() {
             let c = hero_primary_button_rect().center();
             app.spawn_launch_effect(c);
+        }
+        if std::env::var_os("THE_BUTCHER_LOGOUT_PREVIEW").is_some() {
+            app.logout_confirm_open = true;
         }
         // Pull the fresh TheButcherID profile (name, @username, avatar) and
         // automatically reconcile cloud/local progress and settings on startup.
@@ -1570,6 +1582,7 @@ $s.Save()
                 self.account = Some(profile);
                 self.account_error = None;
                 self.account_setup_saved = false;
+                self.logout_confirm_open = false;
                 self.progress_state = ProgressState::Idle;
                 self.progress_rx = None;
                 self.progress_owner.clear();
@@ -1657,6 +1670,7 @@ $s.Save()
         self.account = None;
         self.account_error = None;
         self.account_setup_saved = false;
+        self.logout_confirm_open = false;
         self.progress_state = ProgressState::Idle;
         self.progress_rx = None;
         self.progress_owner.clear();
@@ -2068,6 +2082,14 @@ $s.Save()
             ctx.request_repaint();
             return;
         }
+        // Logout confirmation dialog is modal: Esc closes it.
+        if self.logout_confirm_open {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.logout_confirm_open = false;
+                ctx.request_repaint();
+            }
+            return;
+        }
         // The game menu popup is modal: Esc closes it, clicks are handled by the menu.
         if self.game_menu_open {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -2326,6 +2348,9 @@ impl eframe::App for LauncherApp {
 
                 // Popup game menu ("..." button on Home).
                 views::chrome::game_menu(self, ui, full);
+
+                // Logout confirmation warning dialog.
+                views::account::logout_confirm(self, ui, full);
 
                 // Festive garland across the whole window (left edge to right edge),
                 // drawn last so it hangs above every interface element.

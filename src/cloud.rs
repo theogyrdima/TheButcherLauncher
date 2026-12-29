@@ -193,6 +193,9 @@ pub fn apply_account_payload(profile: &mut AccountProfile, account: &Value) {
     {
         profile.avatar_url = url.trim().to_owned();
     }
+    if let Some(created_at) = account.get("created_at").and_then(Value::as_str) {
+        profile.thebutcher_created_at = created_at.trim().to_owned();
+    }
     if let Some(providers) = account.get("providers").and_then(Value::as_array) {
         profile.linked_providers = providers
             .iter()
