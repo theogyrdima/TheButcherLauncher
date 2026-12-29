@@ -245,6 +245,13 @@ pub enum DownloadPhase {
     Extracting,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateCheckKind {
+    Passive,
+    Manual,
+    Install,
+}
+
 pub struct DownloadTask {
     pub manifest: game_update::GameManifest,
     pub phase: DownloadPhase,
@@ -375,7 +382,11 @@ pub struct LauncherApp {
 
     // Automatic game download / update (Google Drive via update.json)
     pub update_check_rx: Option<Receiver<Result<game_update::GameManifest, String>>>,
-    pub pending_download: bool,
+    pub update_check_kind: UpdateCheckKind,
+    pub last_update_check: Option<Instant>,
+    /// Newer version found by the periodic check: the Home primary button
+    /// switches from «Запустить» to «Обновить».
+    pub available_update: Option<game_update::GameManifest>,
     pub download: Option<DownloadTask>,
 
     // Account: saved profile, OAuth client settings and active sign-in flow
@@ -424,7 +435,7 @@ impl LauncherApp {
             settings.game_path =
                 r"D:\MiStrikeBuild\MiStrikeRelease\NotInstalled\MiStrike.exe".to_owned();
         } else if !shot_mode && !PathCheck::check(&settings.game_path).is_valid() {
-            if let Some(found) = settings::auto_find_game(true) {
+            if let Some(found) = settings::auto_find_game_in_library() {
                 settings.game_path = found.display().to_string();
             }
         }
@@ -562,7 +573,9 @@ impl LauncherApp {
             shortcut_rx: None,
             backup_force: false,
             update_check_rx: None,
-            pending_download: false,
+            update_check_kind: UpdateCheckKind::Passive,
+            last_update_check: None,
+            available_update: None,
             download: None,
 
             account,
@@ -766,8 +779,14 @@ impl LauncherApp {
             return;
         }
         if !self.check.is_valid() {
-            // No game installed yet: "Скачать игру" fetches the manifest and installs it.
-            self.request_update_check(ctx, true);
+            // No game installed yet: ask where to install it, then download.
+            self.begin_install(ctx);
+            return;
+        }
+        if self.available_update.is_some() {
+            // A newer version was found by the automatic check: the primary
+            // button became «Обновить».
+            self.start_available_update(ctx);
             return;
         }
 
@@ -1014,7 +1033,7 @@ impl LauncherApp {
     }
 
     pub fn reset_game_path(&mut self, _click: Option<Pos2>) {
-        self.settings.game_path = settings::DEFAULT_GAME_PATH.to_owned();
+        self.settings.game_path = settings::default_game_path();
         self.on_settings_changed();
         if self.check.is_valid() {
             self.toast(
@@ -1189,7 +1208,77 @@ $s.Save()
     }
 
     pub fn check_updates(&mut self, ctx: &Context) {
-        self.request_update_check(ctx, false);
+        self.close_game_menu();
+        self.request_update_check(ctx, UpdateCheckKind::Manual);
+    }
+
+    /// Called by the Home primary button when the game is not installed:
+    /// shows a folder picker (default `...\TheButcherLauncher\Library\MiStrike`
+    /// on C:), remembers the chosen folder and starts downloading the game.
+    pub fn begin_install(&mut self, ctx: &Context) {
+        if self.screenshot.is_some() || self.download.is_some() {
+            return;
+        }
+        let default_dir = settings::preferred_game_dir();
+        let _ = std::fs::create_dir_all(&default_dir);
+        let start_dir = if default_dir.is_dir() {
+            default_dir
+        } else {
+            settings::library_dir()
+        };
+        let _ = std::fs::create_dir_all(&start_dir);
+        let Some(picked) = rfd::FileDialog::new()
+            .set_title("Куда установить MiStrike?")
+            .set_directory(&start_dir)
+            .pick_folder()
+        else {
+            ctx.request_repaint();
+            return;
+        };
+        // The chosen folder is the library (or the existing MiStrike folder);
+        // the game itself always lives in `<library>\MiStrike`.
+        let install_dir = settings::install_dir_from_pick(&picked);
+        if let Err(e) = std::fs::create_dir_all(&install_dir) {
+            self.toast(
+                ToastKind::Error,
+                format!("Не удалось создать папку установки: {e}"),
+            );
+            ctx.request_repaint();
+            return;
+        }
+        self.settings.game_path = install_dir.join("MiStrike.exe").display().to_string();
+        self.settings_dirty = true;
+        self.settings_changed_at = Some(Instant::now());
+        self.check = PathCheck::check(&self.settings.game_path);
+        self.available_update = None;
+        self.request_update_check(ctx, UpdateCheckKind::Install);
+    }
+
+    /// Starts downloading/installing the update found by the periodic check.
+    pub fn start_available_update(&mut self, ctx: &Context) {
+        if self.download.is_some() {
+            return;
+        }
+        if let Some(manifest) = self.available_update.clone() {
+            self.start_download(manifest, ctx);
+        } else if self.update_check_rx.is_none() {
+            self.request_update_check(ctx, UpdateCheckKind::Manual);
+        }
+    }
+
+    /// Startup + every 5 seconds: fetch update.json and mark newer versions as
+    /// available (the primary button then shows «Обновить»).
+    fn maybe_auto_check_updates(&mut self, ctx: &Context) {
+        if self.screenshot.is_some() || self.download.is_some() || self.update_check_rx.is_some() {
+            return;
+        }
+        let due = self
+            .last_update_check
+            .map(|t| t.elapsed() >= Duration::from_secs(5))
+            .unwrap_or(true);
+        if due {
+            self.request_update_check(ctx, UpdateCheckKind::Passive);
+        }
     }
 
     fn game_install_dir(&self) -> PathBuf {
@@ -1197,65 +1286,104 @@ $s.Save()
         let p = Path::new(&clean);
         match p.parent().filter(|d| !d.as_os_str().is_empty()) {
             Some(d) => d.to_path_buf(),
-            None => Path::new(settings::DEFAULT_GAME_PATH)
-                .parent()
-                .map(|d| d.to_path_buf())
-                .unwrap_or_default(),
+            None => settings::preferred_game_dir(),
         }
     }
 
-    /// Checks update.json (GitHub) and, if `auto_download` is set or a newer
-    /// version is available, starts downloading the game archive.
-    pub fn request_update_check(&mut self, ctx: &Context, auto_download: bool) {
-        self.close_game_menu();
+    /// Checks update.json (GitHub). Passive/Manual checks only mark an update
+    /// as available (`available_update`) so the Home button becomes «Обновить»;
+    /// `Install` checks start downloading the manifest right away.
+    pub fn request_update_check(&mut self, ctx: &Context, kind: UpdateCheckKind) {
         if self.screenshot.is_some() {
             return;
         }
+        let announce = kind != UpdateCheckKind::Passive;
         if self.download.is_some() {
-            self.toast(ToastKind::Info, "Загрузка уже идёт…".to_owned());
-            ctx.request_repaint();
+            if announce {
+                self.toast(ToastKind::Info, "Загрузка уже идёт…".to_owned());
+                ctx.request_repaint();
+            }
             return;
         }
         if self.update_check_rx.is_some() {
-            self.pending_download |= auto_download;
-            self.toast(ToastKind::Info, "Проверка обновлений уже идёт…".to_owned());
-            ctx.request_repaint();
+            if kind == UpdateCheckKind::Install
+                || (kind == UpdateCheckKind::Manual
+                    && self.update_check_kind == UpdateCheckKind::Passive)
+            {
+                self.update_check_kind = kind;
+            }
+            if announce {
+                self.toast(ToastKind::Info, "Проверка обновлений уже идёт…".to_owned());
+                ctx.request_repaint();
+            }
             return;
         }
-        self.pending_download = auto_download;
+        self.update_check_kind = kind;
+        self.last_update_check = Some(Instant::now());
         if self.settings.game_path.trim().is_empty() {
-            self.settings.game_path = settings::DEFAULT_GAME_PATH.to_owned();
+            self.settings.game_path = settings::default_game_path();
             self.on_settings_changed();
         }
         self.update_check_rx = Some(game_update::fetch_manifest_async());
-        self.toast(ToastKind::Info, "Проверка обновлений…".to_owned());
-        ctx.request_repaint();
+        if announce {
+            self.toast(ToastKind::Info, "Проверка обновлений…".to_owned());
+            ctx.request_repaint();
+        }
     }
 
     fn handle_manifest(&mut self, manifest: game_update::GameManifest, ctx: &Context) {
-        let auto = self.pending_download;
-        self.pending_download = false;
+        let kind = self.update_check_kind;
         let valid = self.check.is_valid();
         let local = game_update::installed_version();
         let remote = manifest.clean_version();
-        let up_to_date = valid
-            && !local.is_empty()
-            && game_update::compare_versions(&remote, &local) != std::cmp::Ordering::Greater;
-        if !auto && up_to_date {
-            self.toast(
-                ToastKind::Success,
-                format!("Установлена последняя версия · {local}"),
-            );
-            return;
+        let newer = local.is_empty()
+            || game_update::compare_versions(&remote, &local) == std::cmp::Ordering::Greater;
+
+        match kind {
+            UpdateCheckKind::Install => {
+                if !manifest.has_source() {
+                    self.toast(
+                        ToastKind::Error,
+                        "В update.json не указана ссылка на файл игры (gdrive_file_id или url)".to_owned(),
+                    );
+                    return;
+                }
+                self.available_update = None;
+                self.start_download(manifest, ctx);
+            }
+            UpdateCheckKind::Passive | UpdateCheckKind::Manual => {
+                if valid && newer && manifest.has_source() {
+                    self.available_update = Some(manifest);
+                    if kind == UpdateCheckKind::Manual {
+                        self.toast(
+                            ToastKind::Info,
+                            format!("Доступно обновление MiStrike {remote} — нажмите «Обновить»"),
+                        );
+                    }
+                } else {
+                    self.available_update = None;
+                    if kind == UpdateCheckKind::Manual {
+                        if !valid {
+                            self.toast(
+                                ToastKind::Info,
+                                "Игра не установлена — нажмите «Установить игру»".to_owned(),
+                            );
+                        } else if !newer {
+                            self.toast(
+                                ToastKind::Success,
+                                format!("Установлена актуальная версия · {local}"),
+                            );
+                        } else {
+                            self.toast(
+                                ToastKind::Error,
+                                "В update.json не указана ссылка на файл игры (gdrive_file_id или url)".to_owned(),
+                            );
+                        }
+                    }
+                }
+            }
         }
-        if !manifest.has_source() {
-            self.toast(
-                ToastKind::Error,
-                "В update.json не указана ссылка на файл игры (gdrive_file_id или url)".to_owned(),
-            );
-            return;
-        }
-        self.start_download(manifest, ctx);
+        ctx.request_repaint();
     }
 
     fn start_download(&mut self, manifest: game_update::GameManifest, ctx: &Context) {
@@ -1289,13 +1417,20 @@ $s.Save()
             match rx.try_recv() {
                 Ok(Ok(m)) => self.handle_manifest(m, ctx),
                 Ok(Err(e)) => {
-                    self.pending_download = false;
-                    self.toast(ToastKind::Error, format!("Обновления: {e}"));
+                    let kind = self.update_check_kind;
+                    if kind != UpdateCheckKind::Passive {
+                        self.toast(ToastKind::Error, format!("Обновления: {e}"));
+                    }
                 }
                 Err(mpsc::TryRecvError::Empty) => self.update_check_rx = Some(rx),
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.pending_download = false;
-                    self.toast(ToastKind::Error, "Не удалось проверить обновления".to_owned());
+                    let kind = self.update_check_kind;
+                    if kind != UpdateCheckKind::Passive {
+                        self.toast(
+                            ToastKind::Error,
+                            "Не удалось проверить обновления".to_owned(),
+                        );
+                    }
                 }
             }
         }
@@ -1380,6 +1515,8 @@ $s.Save()
                         self.settings.game_path = candidate.display().to_string();
                     }
                 }
+                self.available_update = None;
+                self.last_update_check = Some(Instant::now());
                 let _ = game_update::save_installed(&game_update::InstalledGame {
                     version: version.clone(),
                 });
@@ -1451,7 +1588,7 @@ $s.Save()
                 Err(mpsc::TryRecvError::Disconnected) => {}
             }
         }
-        if self.backup_rx.is_none() {
+        if self.backup_rx.is_none() && self.download.is_none() {
             if let Some(dir) = game_dir_of(&self.settings.game_path) {
                 let key = dir.display().to_string();
                 if self.backup_for.as_deref() != Some(key.as_str()) {
@@ -2235,6 +2372,7 @@ impl eframe::App for LauncherApp {
         self.sync_discord();
         self.poll_maintenance();
         self.poll_download(ctx);
+        self.maybe_auto_check_updates(ctx);
         self.poll_account(ctx);
         self.poll_progress();
         #[cfg(windows)]

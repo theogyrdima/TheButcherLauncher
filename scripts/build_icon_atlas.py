@@ -42,6 +42,7 @@ ORDER = [
     "log_out",
     "google",
     "telegram",
+    "download",
 ]
 
 CHROME_CANDIDATES = [

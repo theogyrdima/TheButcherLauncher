@@ -35,9 +35,10 @@ pub enum Icon {
     LogOut,
     Google,
     Telegram,
+    Download,
 }
 
-const ICON_COUNT: usize = 25;
+const ICON_COUNT: usize = 26;
 const CELL_PX: f32 = 64.0;
 
 thread_local! {
@@ -72,6 +73,7 @@ fn icon_index(icon: Icon) -> usize {
         Icon::LogOut => 22,
         Icon::Google => 23,
         Icon::Telegram => 24,
+        Icon::Download => 25,
     }
 }
 

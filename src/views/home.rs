@@ -45,6 +45,7 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
     let state = app.launch_state();
     let valid = app.check.is_valid();
     let downloading = app.download.is_some();
+    let update_ready = valid && app.available_update.is_some();
 
     let x = hero.left() + HERO_PAD_X;
     let top = hero.top();
@@ -55,7 +56,9 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
         UiLaunchState::Starting => ("Запуск игры", Color32::from_rgb(178, 110, 22)),
         UiLaunchState::Running => ("Игра запущена", Color32::from_rgb(22, 128, 88)),
         UiLaunchState::Idle => {
-            if valid {
+            if update_ready {
+                ("Доступно обновление", GAME_ACCENT)
+            } else if valid {
                 ("Продолжить игру", GAME_ACCENT)
             } else {
                 ("Игра не установлена", Color32::from_rgb(148, 38, 54))
@@ -112,19 +115,35 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
         ),
         UiLaunchState::Idle => {
             if valid {
-                let file = app.check.file();
-                let size = file.map(|f| settings::format_size(f.size_bytes)).unwrap_or_default();
-                let modified = file
-                    .and_then(|f| f.modified)
-                    .map(|d| format!(" · {}", d.format("%d.%m.%Y")))
-                    .unwrap_or_default();
-                (
-                    "Локальная сборка готова к запуску.\nОдин клик — и вы уже в игре.".to_owned(),
-                    format!("Локальная сборка · {size}{modified}"),
-                )
+                if let Some(manifest) = &app.available_update {
+                    let local = crate::game_update::installed_version();
+                    let current = if local.is_empty() {
+                        "неизвестна".to_owned()
+                    } else {
+                        local
+                    };
+                    (
+                        format!(
+                            "Доступно обновление MiStrike {}.\nНажмите «Обновить», чтобы установить его.",
+                            manifest.clean_version()
+                        ),
+                        format!("Текущая версия: {current} · новая: {}", manifest.clean_version()),
+                    )
+                } else {
+                    let file = app.check.file();
+                    let size = file.map(|f| settings::format_size(f.size_bytes)).unwrap_or_default();
+                    let modified = file
+                        .and_then(|f| f.modified)
+                        .map(|d| format!(" · {}", d.format("%d.%m.%Y")))
+                        .unwrap_or_default();
+                    (
+                        "Локальная сборка готова к запуску.\nОдин клик — и вы уже в игре.".to_owned(),
+                        format!("Локальная сборка · {size}{modified}"),
+                    )
+                }
             } else {
                 (
-                    "Локальная сборка не найдена.\nСкачайте игру кнопкой ниже или укажите путь в настройках.".to_owned(),
+                    "Локальная сборка не найдена.\nНажмите «Установить игру» и выберите папку для установки.".to_owned(),
                     "Игра не установлена".to_owned(),
                 )
             }
@@ -202,14 +221,20 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
         if hover_t > 0.004 {
             p.rect_filled(br, cr(22.0), Color32::from_rgba_unmultiplied(0, 0, 0, (hover_t * 40.0).round() as u8));
         }
-        let (label, icon) = if valid { ("Запустить", Icon::Play) } else { ("Скачать игру", Icon::Refresh) };
+        let (label, icon) = if !valid {
+            ("Установить игру", Icon::Download)
+        } else if update_ready {
+            ("Обновить", Icon::Refresh)
+        } else {
+            ("Запустить", Icon::Play)
+        };
         let galley = layout(&p, label, semibold(14.6), WHITE, 0.1, f32::INFINITY, None);
         let content_w = 14.0 + 7.0 + galley.size().x;
         let cx = br.center().x - content_w * 0.5;
         icons::draw_icon(&p, icon, Pos2::new(cx + 7.0, br.center().y), 14.0, WHITE);
         p.galley(Pos2::new(cx + 21.0, br.center().y - galley.size().y * 0.5 - 0.5), galley, WHITE);
         if btn_resp.clicked() {
-            if valid {
+            if valid && !update_ready {
                 crate::audio::play_launch();
             }
             let pos = btn_resp.interact_pointer_pos();

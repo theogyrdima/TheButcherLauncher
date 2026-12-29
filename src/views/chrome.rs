@@ -180,7 +180,6 @@ pub fn paint_toast(p: &egui::Painter, main: Rect, toast: &Toast, age: f32, _time
     if alpha <= 0.005 {
         return;
     }
-    let color = toast.kind.color();
     let font = medium(13.2);
     let text = ellipsize_end(p, &toast.text, font.clone(), 560.0);
     let tw = text_width(p, &text, font.clone(), 0.05);
@@ -189,13 +188,14 @@ pub fn paint_toast(p: &egui::Painter, main: Rect, toast: &Toast, age: f32, _time
     let y = main.top() + 18.0 - slide_in - fade_out * 16.0;
     let rect = Rect::from_min_size(Pos2::new(main.center().x - w * 0.5, y), vec2(w, h));
 
-    p.rect_filled(rect, cr(13.0), with_alpha_f(Color32::from_rgb(17, 17, 20), alpha));
-    let bar = Rect::from_min_size(Pos2::new(rect.left() + 1.0, rect.top() + 11.0), vec2(3.0, h - 22.0));
-    p.rect_filled(bar, cr(2.0), with_alpha_f(color, alpha));
+    // Translucent plum glass (same tint as the Home sidebar / matte-glass panels)
+    // with white icon and text, no coloured accent bar.
+    let glass = Color32::from_rgb(48, 36, 46);
+    p.rect_filled(rect, cr(13.0), with_alpha_f(glass, alpha * 0.82));
 
     let icon_c = Pos2::new(rect.left() + 28.0, rect.center().y);
-    p.circle_filled(icon_c, 12.5, with_alpha_f(mix(Color32::from_rgb(17, 17, 20), color, 0.25), alpha));
-    icons::draw_icon(p, toast.kind.icon(), icon_c, 13.0, with_alpha_f(mix(color, WHITE, 0.45), alpha));
+    p.circle_filled(icon_c, 12.5, with_alpha_f(WHITE, alpha * 0.12));
+    icons::draw_icon(p, toast.kind.icon(), icon_c, 13.0, with_alpha_f(WHITE, alpha));
 
     paint_text(
         p,
@@ -203,7 +203,7 @@ pub fn paint_toast(p: &egui::Painter, main: Rect, toast: &Toast, age: f32, _time
         Align2::LEFT_CENTER,
         &text,
         font,
-        with_alpha_f(INK, alpha),
+        with_alpha_f(WHITE, alpha),
         0.05,
         f32::INFINITY,
         None,
@@ -215,7 +215,7 @@ pub fn paint_toast(p: &egui::Painter, main: Rect, toast: &Toast, age: f32, _time
             Pos2::new(rect.left() + 14.0, rect.bottom() - 3.0),
             vec2((w - 28.0) * remain, 2.0),
         );
-        p.rect_filled(line, cr(1.0), with_alpha_f(color, alpha * 0.82));
+        p.rect_filled(line, cr(1.0), with_alpha_f(WHITE, alpha * 0.42));
     }
 }
 

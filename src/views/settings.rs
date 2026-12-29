@@ -94,7 +94,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         }
     }
 
-    if app.settings.game_path.trim() != settings::DEFAULT_GAME_PATH {
+    if app.settings.game_path.trim() != settings::default_game_path() {
         let label = "Сбросить путь";
         let lw = text_width(&p, label, medium(12.0), 0.05);
         let link_rect = Rect::from_min_size(

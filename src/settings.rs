@@ -7,9 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 pub const APP_NAME: &str = "TheButcherLauncher";
-pub const APP_VERSION: &str = "1.2.0";
+pub const APP_VERSION: &str = "1.3.0";
 pub const SETTINGS_DIR_NAME: &str = "TheButcherLauncher";
-pub const DEFAULT_GAME_PATH: &str = r"D:\MiStrikeBuild\MiStrikeRelease\MiStrike.exe";
 
 /// Built-in Discord Application ID of TheButcherLauncher.
 pub const DEFAULT_DISCORD_APP_ID: &str = "1586770905374392382";
@@ -164,7 +163,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            game_path: DEFAULT_GAME_PATH.to_owned(),
+            game_path: default_game_path(),
             launch_args: String::new(),
             after_launch: AfterLaunch::Minimize,
             hotkeys: Hotkeys::default(),
@@ -214,6 +213,62 @@ pub fn settings_dir() -> PathBuf {
 
 pub fn settings_file() -> PathBuf {
     settings_dir().join("settings.json")
+}
+
+/// Root of the launcher's game library: `<TheButcherLauncher>\Library`.
+pub fn library_dir() -> PathBuf {
+    settings_dir().join("Library")
+}
+
+/// Default install folder for MiStrike inside the library:
+/// `<TheButcherLauncher>\Library\MiStrike`.
+pub fn preferred_game_dir() -> PathBuf {
+    library_dir().join("MiStrike")
+}
+
+/// Default `MiStrike.exe` path inside the library (on the system drive, C: by default).
+pub fn default_game_path() -> String {
+    preferred_game_dir().join("MiStrike.exe").display().to_string()
+}
+
+/// Given the folder picked in the install dialog, returns the MiStrike install
+/// folder. A folder already named `MiStrike` is used as-is; otherwise the game
+/// is installed into `<picked>\MiStrike`.
+pub fn install_dir_from_pick(picked: &Path) -> PathBuf {
+    let is_game_dir = picked
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.eq_ignore_ascii_case("MiStrike"))
+        .unwrap_or(false);
+    if is_game_dir {
+        picked.to_path_buf()
+    } else {
+        picked.join("MiStrike")
+    }
+}
+
+/// Looks for an installed game in the launcher library (MiStrike first, then
+/// any other `Library\<Game>\MiStrike.exe`). Used on startup so a fresh
+/// launcher does not silently bind to an old build outside its library.
+pub fn auto_find_game_in_library() -> Option<PathBuf> {
+    let preferred = PathBuf::from(default_game_path());
+    if preferred.is_file() {
+        return Some(preferred);
+    }
+    let mut dirs: Vec<PathBuf> = fs::read_dir(library_dir())
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+    for dir in dirs {
+        let candidate = dir.join("MiStrike.exe");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 pub fn current_exe_dir() -> PathBuf {
@@ -420,9 +475,13 @@ pub fn file_parent_display(path: &str) -> String {
 
 /// Try to find MiStrike.exe near the launcher and in typical build locations.
 pub fn auto_find_game(include_default: bool) -> Option<PathBuf> {
+    // The launcher library always comes first.
+    if let Some(found) = auto_find_game_in_library() {
+        return Some(found);
+    }
     let mut candidates: Vec<PathBuf> = Vec::new();
     if include_default {
-        candidates.push(PathBuf::from(DEFAULT_GAME_PATH));
+        candidates.push(PathBuf::from(default_game_path()));
     }
 
     let exe_dir = current_exe_dir();
@@ -509,6 +568,22 @@ mod tests {
         assert!(key_from_id("H").is_some());
         assert_eq!(hotkey_label("Escape"), "Esc");
         assert_eq!(hotkey_label("Space"), "Пробел");
+    }
+
+    #[test]
+    fn install_dir_appends_mistrike_unless_already_named() {
+        assert_eq!(
+            install_dir_from_pick(Path::new(r"D:\Games")),
+            PathBuf::from(r"D:\Games\MiStrike")
+        );
+        assert_eq!(
+            install_dir_from_pick(Path::new(r"D:\Games\MiStrike")),
+            PathBuf::from(r"D:\Games\MiStrike")
+        );
+        assert_eq!(
+            install_dir_from_pick(Path::new(r"C:\TheButcherLauncher\Library\mistrike")),
+            PathBuf::from(r"C:\TheButcherLauncher\Library\mistrike")
+        );
     }
 
     #[test]

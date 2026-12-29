@@ -44,12 +44,20 @@ impl ProfileWebView {
         let repaint = egui_ctx.clone();
         let html = build_html();
 
-        // Keep the WebView2 profile inside the launcher's AppData folder
-        // instead of a `*.WebView2` folder next to the executable (which may
-        // be read-only, e.g. Program Files).
-        let data_dir = std::env::var_os("LOCALAPPDATA")
-            .map(|base| PathBuf::from(base).join("TheButcherLauncher").join("webview2"))
-            .unwrap_or_else(|| std::env::temp_dir().join("TheButcherLauncher-webview2"));
+        // Keep every launcher file inside the single TheButcherLauncher
+        // folder (%APPDATA%\TheButcherLauncher), including the WebView2
+        // profile. A legacy %LOCALAPPDATA%\TheButcherLauncher\webview2 folder
+        // is moved there once if present.
+        let data_dir = crate::settings::settings_dir().join("webview2");
+        if !data_dir.exists() {
+            if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+                let old = PathBuf::from(local).join("TheButcherLauncher").join("webview2");
+                if old.is_dir() {
+                    let _ = std::fs::create_dir_all(crate::settings::settings_dir());
+                    let _ = std::fs::rename(&old, &data_dir);
+                }
+            }
+        }
         let _ = std::fs::create_dir_all(&data_dir);
         let mut web_context = WebContext::new(Some(data_dir));
 
