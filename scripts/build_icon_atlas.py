@@ -47,6 +47,7 @@ ORDER = [
     "history",
     "arrow_down_left",
     "arrow_up_right",
+    "chart",
 ]
 
 CHROME_CANDIDATES = [

@@ -8,7 +8,7 @@ use indexmap::IndexMap;
 
 const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="1.6.0.0" processorArchitecture="*" name="TheButcher.Launcher" type="win32"/>
+  <assemblyIdentity version="1.7.0.0" processorArchitecture="*" name="TheButcher.Launcher" type="win32"/>
   <description>TheButcherLauncher</description>
   <dependency>
     <dependentAssembly>
@@ -64,24 +64,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (key, value) in [
         ("CompanyName", "TheButcherStudio"),
         ("FileDescription", "TheButcherLauncher"),
-        ("FileVersion", "1.6.0.0"),
+        ("FileVersion", "1.7.0.0"),
         ("InternalName", "TheButcherLauncher"),
         ("LegalCopyright", "Copyright (c) 2026 TheButcherStudio"),
         ("OriginalFilename", "TheButcherLauncher.exe"),
         ("ProductName", "TheButcherLauncher"),
-        ("ProductVersion", "1.6.0.0"),
+        ("ProductVersion", "1.7.0.0"),
     ] {
         strings.insert(key.to_owned(), value.to_owned());
     }
 
     let mut info = FixedFileInfo::default();
-    // dwFileVersionMS = 0x0001_0006 (1.6), dwFileVersionLS = 0x0000_0000 -> 1.6.0.0.
+    // dwFileVersionMS = 0x0001_0007 (1.7), dwFileVersionLS = 0x0000_0000 -> 1.7.0.0.
     info.file_version = VersionU32 {
-        major: 0x0001_0006,
+        major: 0x0001_0007,
         minor: 0,
     };
     info.product_version = VersionU32 {
-        major: 0x0001_0006,
+        major: 0x0001_0007,
         minor: 0,
     };
 

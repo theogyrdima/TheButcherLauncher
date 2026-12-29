@@ -75,14 +75,24 @@ pub fn hero_primary_button_rect() -> Rect {
     Rect::from_min_size(Pos2::new(h.left() + HERO_PAD_X, h.top() + HERO_CTA_Y), vec2(176.0, 44.0))
 }
 
-pub fn nav_item_rect(index: usize) -> Rect {
-    let page = Page::ALL.get(index).copied().unwrap_or(Page::Home);
+/// Pages visible in the sidebar: MiBucks is account-bound and disappears when
+/// the user is signed out (Help stays pinned to the bottom).
+pub fn visible_pages(signed_in: bool) -> Vec<Page> {
+    if signed_in {
+        vec![Page::Home, Page::Settings, Page::MiBucks, Page::Account, Page::Help]
+    } else {
+        vec![Page::Home, Page::Settings, Page::Account, Page::Help]
+    }
+}
+
+pub fn nav_item_rect_for(page: Page, signed_in: bool) -> Rect {
     let y = if page == Page::Help {
-        // Help is pinned to the very bottom of the sidebar.
         sidebar_rect().bottom() - 18.0 - NAV_H
     } else {
-        let slot = Page::ALL[..index.min(Page::ALL.len())]
+        let pages = visible_pages(signed_in);
+        let slot = pages
             .iter()
+            .take_while(|p| **p != page)
             .filter(|p| **p != Page::Help)
             .count();
         NAV_Y0 + slot as f32 * NAV_STEP
@@ -90,8 +100,8 @@ pub fn nav_item_rect(index: usize) -> Rect {
     Rect::from_min_size(Pos2::new(NAV_X, y), vec2(NAV_W, NAV_H))
 }
 
-pub fn nav_y_for(page: Page) -> f32 {
-    nav_item_rect(page.index()).top()
+pub fn nav_y_for(page: Page, signed_in: bool) -> f32 {
+    nav_item_rect_for(page, signed_in).top()
 }
 
 pub fn now_unix() -> i64 {
@@ -376,8 +386,8 @@ pub struct ProgressOutcome {
     pub wallet: Option<wallet::WalletInfo>,
     /// How a cloud balance change should be labelled in the MiBucks ledger.
     pub wallet_source: wallet::WalletSource,
-    /// GRAM Tracker Block Blast rewards parsed from the cloud document.
-    pub gram_events: Vec<wallet::LedgerEntry>,
+    /// Recovered/external events (TheButcherID shop history + GRAM Tracker rewards).
+    pub bank_events: Vec<wallet::LedgerEntry>,
 }
 
 pub struct LauncherApp {
@@ -495,6 +505,7 @@ pub struct LauncherApp {
     pub bank_scroll_target: f32,
     pub bank_balance_shown: f32,
     pub bank_balance_pulse: f32,
+    pub bank_chart_anim: f32,
     pub progress_state: ProgressState,
     pub progress_rx: Option<Receiver<Result<ProgressOutcome, String>>>,
     pub progress_owner: String,
@@ -526,6 +537,11 @@ impl LauncherApp {
         } else {
             Settings::load(&settings_path)
         };
+        let hotkeys_migrated = if shot_mode {
+            false
+        } else {
+            settings::migrate_hotkeys(&mut settings.hotkeys)
+        };
 
         if opts.demo == DemoMode::Missing {
             settings.game_path =
@@ -539,9 +555,7 @@ impl LauncherApp {
         let check = PathCheck::check(&settings.game_path);
         let launch_args_error = settings::split_args(&settings.launch_args).err();
 
-        let page = opts.initial_page;
-        let mut nav_active = [0.0f32; 5];
-        nav_active[page.index()] = 1.0;
+        let mut page = opts.initial_page;
 
         // Account: saved profile + OAuth config. Skipped in screenshot mode so
         // screenshots are deterministic; THE_BUTCHER_ACCOUNT_PREVIEW previews states.
@@ -578,6 +592,15 @@ impl LauncherApp {
             account_setup.telegram_redirect_uri = account::TELEGRAM_CALLBACK_PAGE.to_owned();
         }
         let account_setup_open = !account_config.all_ready();
+        // MiBucks requires a TheButcherID account; while signed out its section
+        // is hidden, so an explicit request opens the sign-in screen instead.
+        if page == Page::MiBucks && account.is_none() {
+            page = Page::Account;
+        }
+        let mut nav_active = [0.0f32; 5];
+        nav_active[page.index()] = 1.0;
+        let signed_in_initial = account.is_some() && sign_in.is_none();
+        let initial_nav_y = nav_y_for(page, signed_in_initial);
 
         let mut demo_mode = opts.demo;
         if !shot_mode {
@@ -667,7 +690,7 @@ impl LauncherApp {
             page_dir: 1.0,
             bg_from_home: false,
             tag_pill_rect: None,
-            nav_y: nav_y_for(page),
+            nav_y: initial_nav_y,
             nav_active,
             nav_hover: [0.0; 5],
 
@@ -675,7 +698,7 @@ impl LauncherApp {
             settings_path,
             check,
             launch_args_error,
-            settings_dirty: false,
+            settings_dirty: hotkeys_migrated,
             settings_changed_at: None,
             last_saved_at: None,
             save_error: None,
@@ -753,6 +776,7 @@ impl LauncherApp {
             bank_scroll_target: 0.0,
             bank_balance_shown: if shot_mode { initial_balance } else { 0.0 },
             bank_balance_pulse: 0.0,
+            bank_chart_anim: if shot_mode { 1.0 } else { 0.0 },
             progress_state: ProgressState::Idle,
             progress_rx: None,
             progress_owner: String::new(),
@@ -934,6 +958,7 @@ impl LauncherApp {
             if coins_changed {
                 self.bank_list_anim = 0.0;
                 self.bank_balance_pulse = 1.0;
+                self.bank_chart_anim = 0.0;
             }
         }
         changed
@@ -949,16 +974,33 @@ impl LauncherApp {
         if self.bank.merge_events(account_id, wallet.as_ref(), events) {
             let _ = self.bank.save();
             self.bank_list_anim = 0.0;
+            self.bank_chart_anim = 0.0;
             true
         } else {
             false
         }
     }
 
+    pub fn is_signed_in(&self) -> bool {
+        self.account.is_some() && self.sign_in.is_none()
+    }
+
     pub fn navigate_to(&mut self, page: Page, ctx: &Context, _click: Option<Pos2>) {
+        if page == Page::MiBucks && !self.is_signed_in() {
+            // MiBucks is only available with a TheButcherID account.
+            if self.page != Page::Account {
+                self.navigate_to(Page::Account, ctx, None);
+            }
+            return;
+        }
         if self.page == page {
             return;
         }
+        // Leaving a text field focused would otherwise swallow numeric hotkeys.
+        if let Some(id) = ctx.memory(|m| m.focused()) {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
+        ctx.memory_mut(|m| m.stop_text_input());
         self.bg_from_home = self.page == Page::Home;
         self.page_dir = if page.index() > self.page.index() { 1.0 } else { -1.0 };
         self.page = page;
@@ -2105,6 +2147,11 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
         self.progress_state = ProgressState::Idle;
         self.progress_rx = None;
         self.progress_owner.clear();
+        if self.page == Page::MiBucks {
+            self.page = Page::Account;
+            self.page_anim = 0.0;
+            self.bg_from_home = false;
+        }
         self.toast(ToastKind::Info, "Вы вышли из аккаунта".to_owned());
     }
 
@@ -2175,10 +2222,10 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
                     synced_settings,
                     wallet: fresh_wallet,
                     wallet_source,
-                    gram_events,
+                    bank_events,
                 } = outcome;
                 self.set_wallet(fresh_wallet, wallet_source);
-                self.merge_bank_events(&incoming_profile.id, gram_events);
+                self.merge_bank_events(&incoming_profile.id, bank_events);
                 if let Some(profile) = self.account.as_mut() {
                     let changed = profile.access_token != incoming_profile.access_token
                         || profile.refresh_token != incoming_profile.refresh_token
@@ -2257,7 +2304,11 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
         if self.screenshot.is_some() {
             return;
         }
-        if synced.apply_to(&mut self.settings) {
+        let mut changed = synced.apply_to(&mut self.settings);
+        if settings::migrate_hotkeys(&mut self.settings.hotkeys) {
+            changed = true;
+        }
+        if changed {
             self.launch_args_error = settings::split_args(&self.settings.launch_args).err();
             self.settings_dirty = false;
             match self.settings.save(&self.settings_path) {
@@ -2398,19 +2449,24 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
         }
         self.bank_list_anim = (self.bank_list_anim + self.dt / 0.24).min(1.0);
         self.bank_balance_pulse *= (-self.dt * 3.2).exp();
+        self.bank_chart_anim = (self.bank_chart_anim + self.dt / 0.55).min(1.0);
 
         if self.page_anim < 1.0 {
             self.page_anim = (self.page_anim + self.dt / PAGE_ANIM_SECS).min(1.0);
         }
 
-        let target_y = nav_y_for(self.page);
+        let signed_in_nav = self.is_signed_in();
+        let pages = visible_pages(signed_in_nav);
+        let target_y = nav_y_for(self.page, signed_in_nav);
         let kn = 1.0 - (-self.dt * 15.0).exp();
         self.nav_y += (target_y - self.nav_y) * kn;
         for i in 0..Page::ALL.len() {
-            let active_target = if i == self.page.index() { 1.0 } else { 0.0 };
+            let page = Page::ALL[i];
+            let viz = pages.contains(&page);
+            let active_target = if page == self.page && viz { 1.0 } else { 0.0 };
             self.nav_active[i] += (active_target - self.nav_active[i]) * (1.0 - (-self.dt * 12.0).exp());
-            let rect = nav_item_rect(i);
-            let hover_target = if self.pointer.map(|p| rect.contains(p)).unwrap_or(false) {
+            let rect = nav_item_rect_for(page, signed_in_nav);
+            let hover_target = if viz && self.pointer.map(|p| rect.contains(p)).unwrap_or(false) {
                 1.0
             } else {
                 0.0
@@ -2456,12 +2512,12 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
             self.navigate_to(Page::Home, ctx, None);
         } else if pressed(&hotkeys.settings) {
             self.navigate_to(Page::Settings, ctx, None);
-        } else if pressed(&hotkeys.help) || pressed(&hotkeys.help_alt) {
-            self.navigate_to(Page::Help, ctx, None);
         } else if pressed(&hotkeys.mibucks) {
             self.navigate_to(Page::MiBucks, ctx, None);
         } else if pressed(&hotkeys.account) {
             self.navigate_to(Page::Account, ctx, None);
+        } else if pressed(&hotkeys.help) || pressed(&hotkeys.help_alt) {
+            self.navigate_to(Page::Help, ctx, None);
         } else if pressed(&hotkeys.back) && self.page != Page::Home {
             self.navigate_to(Page::Home, ctx, None);
         }
@@ -2592,7 +2648,7 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
             }
             return;
         }
-        let typing = ctx.memory(|m| m.focused().is_some());
+        let typing = ctx.wants_keyboard_input();
         if typing {
             return;
         }
@@ -2618,10 +2674,10 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
             self.navigate_to(Page::Settings, ctx, None);
         } else if k_mibucks {
             self.navigate_to(Page::MiBucks, ctx, None);
-        } else if k_help || k_help_alt {
-            self.navigate_to(Page::Help, ctx, None);
         } else if k_account {
             self.navigate_to(Page::Account, ctx, None);
+        } else if k_help || k_help_alt {
+            self.navigate_to(Page::Help, ctx, None);
         }
         if k_back && self.page != Page::Home {
             self.navigate_to(Page::Home, ctx, None);
@@ -2740,6 +2796,9 @@ impl eframe::App for LauncherApp {
         }
         #[cfg(windows)]
         self.pump_profile_webview(ctx);
+        if self.page == Page::MiBucks && !self.is_signed_in() {
+            self.navigate_to(Page::Account, ctx, None);
+        }
 
         // Returning from the browser after editing the profile on TheButcherID:
         // refresh avatar/name/@username and reconcile the cloud automatically.
@@ -2924,8 +2983,9 @@ fn run_progress_sync(
     local_settings: Settings,
     local_settings_ts: i64,
 ) -> Result<ProgressOutcome, String> {
-    // Best-effort profile refresh; data endpoints will report token errors below.
-    let _ = cloud::fetch_client_me(&mut profile);
+    // Best-effort profile refresh + recovered TheButcherID shop history.
+    let (me_result, shop_events) = cloud::fetch_client_me_events(&mut profile);
+    let _ = me_result;
     let mut synced_settings: Option<cloud::SyncedSettings> = None;
 
     let result = (|| -> Result<SyncResultKind, String> {
@@ -2960,18 +3020,17 @@ fn run_progress_sync(
         }
         _ => wallet::WalletSource::Registry,
     };
-    let gram_events = if op == ProgressOp::AutoLink && result.is_ok() {
-        cloud::fetch_gram_blockblast_events(&mut profile)
-    } else {
-        Vec::new()
-    };
+    let mut bank_events = shop_events;
+    if op == ProgressOp::AutoLink && result.is_ok() {
+        bank_events.extend(cloud::fetch_gram_blockblast_events(&mut profile));
+    }
     Ok(ProgressOutcome {
         profile,
         result,
         synced_settings,
         wallet: wallet::read_wallet(),
         wallet_source,
-        gram_events,
+        bank_events,
     })
 }
 

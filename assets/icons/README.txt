@@ -11,7 +11,7 @@ Lucide icons (ISC License) — https://lucide.dev
   chevron_right (chevron-right), external (external-link), snowflake,
   sparkle (sparkles), gamepad (gamepad-2), more (ellipsis),
   user (user-round), log_out (log-out), download (download),
-  wallet, history, arrow_down_left, arrow_up_right
+  wallet, history, arrow_down_left, arrow_up_right, chart (chart-column)
 
 Discord / Google / Telegram logos — Simple Icons (CC0 1.0) — https://simpleicons.org
   discord.svg  — Discord Rich Presence status in Settings.

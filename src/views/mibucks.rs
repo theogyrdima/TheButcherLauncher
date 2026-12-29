@@ -6,7 +6,7 @@ use crate::fx::{self, ease_out_cubic};
 use crate::icons::{self, Icon};
 use crate::theme::*;
 use crate::views::chrome;
-use crate::wallet::{self, BankAccount, EntryKind, LedgerEntry, SERVICE_GRAM, SERVICE_ID};
+use crate::wallet::{self, BankAccount, EntryKind, LedgerEntry, SERVICE_ID};
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, vec2,
 };
@@ -106,7 +106,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
     }
 
     balance_card(app, &p, balance_rect, wallet.as_ref(), account.as_ref());
-    services_card(&p, services_rect, account.as_ref());
+    analytics_card(app, &p, services_rect, account.as_ref());
     history_card(app, ui, &p, history_rect, account.as_ref());
 }
 
@@ -319,17 +319,22 @@ fn balance_card(
 }
 
 // ---------------------------------------------------------------------------
-// Services card
+// Analytics card (income / expenses + 7-day chart)
 // ---------------------------------------------------------------------------
 
-fn services_card(p: &egui::Painter, c: Rect, account: Option<&BankAccount>) {
+fn analytics_card(
+    app: &LauncherApp,
+    p: &egui::Painter,
+    c: Rect,
+    account: Option<&BankAccount>,
+) {
     fx::card(p, c, 16.0, CARD);
-    card_label(p, c, Icon::Sparkle, "Сервисы TheButcherStudios");
+    card_label(p, c, Icon::Chart, "Аналитика");
     paint_text(
         p,
         Pos2::new(c.right() - 20.0, c.top() + 22.0),
         Align2::RIGHT_CENTER,
-        "Единая валюта",
+        "Доходы и расходы",
         medium(10.8),
         MUTED,
         0.06,
@@ -337,114 +342,215 @@ fn services_card(p: &egui::Painter, c: Rect, account: Option<&BankAccount>) {
         None,
     );
 
-    let (mut shop_count, mut shop_total) = (0i64, 0i64);
-    let (mut gram_count, mut gram_total) = (0i64, 0i64);
+    let (mut income, mut income_count, mut expense, mut expense_count) = (0i64, 0i64, 0i64, 0i64);
     if let Some(account) = account {
         for e in &account.entries {
-            if e.kind == EntryKind::Debit && e.service == SERVICE_ID {
-                shop_count += 1;
-                shop_total += e.amount.abs();
-            }
-            if e.kind == EntryKind::Accrual && e.service == SERVICE_GRAM {
-                gram_count += 1;
-                gram_total += e.amount.max(0);
+            match e.kind {
+                EntryKind::Accrual if e.amount > 0 => {
+                    income += e.amount;
+                    income_count += 1;
+                }
+                EntryKind::Debit => {
+                    expense += e.amount.abs();
+                    expense_count += 1;
+                }
+                _ => {}
             }
         }
     }
 
-    let rows = [
+    let inner_x = c.left() + 20.0;
+    let inner_w = c.width() - 40.0;
+    let tile_gap = 8.0;
+    let tile_w = (inner_w - tile_gap) / 2.0;
+    let tile_y = c.top() + 46.0;
+    let tile_h = 56.0;
+    let tiles = [
         (
-            Icon::Account,
-            "TheButcherID",
-            "Магазин карточек · покупки за MiBucks",
-            if shop_count > 0 {
-                format!("−{}", wallet::format_coins(shop_total))
-            } else {
-                "0".to_owned()
-            },
-            format!("покупок: {shop_count}"),
-            INK_SOFT,
-        ),
-        (
-            Icon::Gamepad,
-            "GRAM Tracker",
-            "Block Blast · 1 MiBucks за 100 очков",
-            if gram_count > 0 {
-                format!("+{}", wallet::format_coins(gram_total))
-            } else {
-                "0".to_owned()
-            },
-            format!("наград: {gram_count}"),
+            "Доходы",
+            format!("+{}", wallet::format_coins(income)),
+            format!("начислений: {income_count}"),
             WHITE,
         ),
+        (
+            "Расходы",
+            if expense > 0 {
+                format!("−{}", wallet::format_coins(expense))
+            } else {
+                "0".to_owned()
+            },
+            format!("списаний: {expense_count}"),
+            INK_SOFT,
+        ),
     ];
-
-    let rows_y = c.top() + 46.0;
-    let row_h = 78.0;
-    let inner_x = c.left() + 16.0;
-    let inner_w = c.width() - 32.0;
-    for (i, (icon, title, desc, amount, count, color)) in rows.iter().enumerate() {
-        let r = Rect::from_min_size(
-            Pos2::new(inner_x, rows_y + i as f32 * (row_h + 8.0)),
-            vec2(inner_w, row_h),
+    for (i, (label, value, count, color)) in tiles.iter().enumerate() {
+        let tile = Rect::from_min_size(
+            Pos2::new(inner_x + i as f32 * (tile_w + tile_gap), tile_y),
+            vec2(tile_w, tile_h),
         );
-        p.rect_filled(r, cr(12.0), Color32::from_rgb(22, 22, 25));
+        p.rect_filled(tile, cr(12.0), Color32::from_rgb(22, 22, 25));
         p.rect_stroke(
-            r,
+            tile,
             cr(12.0),
             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 12)),
             StrokeKind::Inside,
         );
-        let disc = Pos2::new(r.left() + 32.0, r.center().y);
-        p.circle_filled(disc, 17.0, Color32::from_rgb(29, 29, 34));
-        p.circle_stroke(
-            disc,
-            17.0,
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 16)),
-        );
-        icons::draw_icon(p, *icon, disc, 16.0, INK_SOFT);
-        let text_w = r.width() - 60.0 - 128.0;
         paint_text(
             p,
-            Pos2::new(r.left() + 60.0, r.top() + 27.0),
+            Pos2::new(tile.left() + 12.0, tile.top() + 16.0),
             Align2::LEFT_CENTER,
-            title,
-            semibold(13.6),
-            WHITE,
-            0.02,
-            text_w,
-            None,
-        );
-        let desc = ellipsize_end(p, desc, text(11.0), text_w);
-        paint_text(
-            p,
-            Pos2::new(r.left() + 60.0, r.top() + 50.0),
-            Align2::LEFT_CENTER,
-            &desc,
-            text(11.0),
+            label,
+            medium(10.6),
             MUTED,
-            0.03,
-            text_w,
-            None,
-        );
-        paint_text(
-            p,
-            Pos2::new(r.right() - 16.0, r.top() + 29.0),
-            Align2::RIGHT_CENTER,
-            amount,
-            semibold(14.2),
-            *color,
-            0.0,
+            0.04,
             f32::INFINITY,
             None,
         );
         paint_text(
             p,
-            Pos2::new(r.right() - 16.0, r.top() + 51.0),
+            Pos2::new(tile.right() - 12.0, tile.top() + 16.0),
             Align2::RIGHT_CENTER,
             count,
-            text(10.4),
+            text(10.0),
             DIM,
+            0.03,
+            f32::INFINITY,
+            None,
+        );
+        paint_text(
+            p,
+            Pos2::new(tile.left() + 12.0, tile.top() + 38.0),
+            Align2::LEFT_CENTER,
+            value,
+            semibold(17.0),
+            *color,
+            -0.1,
+            tile.width() - 24.0,
+            None,
+        );
+    }
+
+    let chart_title_y = c.top() + 114.0;
+    paint_text(
+        p,
+        Pos2::new(inner_x, chart_title_y),
+        Align2::LEFT_CENTER,
+        "Последние 7 дней",
+        medium(10.5),
+        MUTED,
+        0.04,
+        f32::INFINITY,
+        None,
+    );
+    let legend = [
+        ("расходы", Color32::from_rgb(124, 126, 134)),
+        ("доходы", WHITE),
+    ];
+    let mut lx = c.right() - 20.0;
+    for (label, color) in legend {
+        paint_text(
+            p,
+            Pos2::new(lx, chart_title_y),
+            Align2::RIGHT_CENTER,
+            label,
+            text(10.0),
+            DIM,
+            0.03,
+            f32::INFINITY,
+            None,
+        );
+        let w = text_width(p, label, text(10.0), 0.03);
+        p.circle_filled(Pos2::new(lx - w - 8.0, chart_title_y), 2.4, color);
+        lx -= w + 24.0;
+    }
+
+    // Last 7 local days (oldest -> today).
+    let today = chrono::Local::now().date_naive();
+    let mut days = [(0i64, 0i64); 7];
+    if let Some(account) = account {
+        for e in &account.entries {
+            let Some(dt) = chrono::DateTime::from_timestamp(e.at, 0) else {
+                continue;
+            };
+            let date = dt.with_timezone(&chrono::Local).date_naive();
+            let diff = (today - date).num_days();
+            if !(0..7).contains(&diff) {
+                continue;
+            }
+            let idx = (6 - diff) as usize;
+            match e.kind {
+                EntryKind::Accrual => days[idx].0 += e.amount.max(0),
+                EntryKind::Debit => days[idx].1 += e.amount.abs(),
+                EntryKind::Other => {}
+            }
+        }
+    }
+    let max_val = days
+        .iter()
+        .map(|(inc, exp)| (*inc).max(*exp))
+        .max()
+        .unwrap_or(0)
+        .max(1);
+
+    let plot_top = c.top() + 128.0;
+    let baseline = c.bottom() - 30.0;
+    let plot_h = (baseline - plot_top).max(20.0);
+    let anim = if app.screenshot.is_some() {
+        1.0
+    } else {
+        app.bank_chart_anim.clamp(0.0, 1.0)
+    };
+    let eased = ease_out_cubic(anim);
+    p.line_segment(
+        [
+            Pos2::new(inner_x, baseline),
+            Pos2::new(inner_x + inner_w, baseline),
+        ],
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 14)),
+    );
+
+    let slot_w = inner_w / 7.0;
+    let bar_w = 10.0;
+    let bar_gap = 4.0;
+    let expense_color = Color32::from_rgb(124, 126, 134);
+    for i in 0..7 {
+        let date = today - chrono::Duration::days((6 - i as i64) as i64);
+        let cx = inner_x + slot_w * (i as f32 + 0.5);
+        let (inc, exp) = days[i];
+        let h_inc = if inc > 0 {
+            ((inc as f32 / max_val as f32) * (plot_h - 6.0)).max(3.0) * eased
+        } else {
+            0.0
+        };
+        let h_exp = if exp > 0 {
+            ((exp as f32 / max_val as f32) * (plot_h - 6.0)).max(3.0) * eased
+        } else {
+            0.0
+        };
+        let inc_x = cx - bar_gap * 0.5 - bar_w;
+        let exp_x = cx + bar_gap * 0.5;
+        if h_inc > 0.4 {
+            p.rect_filled(
+                Rect::from_min_size(Pos2::new(inc_x, baseline - h_inc), vec2(bar_w, h_inc)),
+                cr(3.0),
+                WHITE,
+            );
+        }
+        if h_exp > 0.4 {
+            p.rect_filled(
+                Rect::from_min_size(Pos2::new(exp_x, baseline - h_exp), vec2(bar_w, h_exp)),
+                cr(3.0),
+                expense_color,
+            );
+        }
+        let is_today = i == 6;
+        paint_text(
+            p,
+            Pos2::new(cx, c.bottom() - 16.0),
+            Align2::CENTER_CENTER,
+            &date.format("%d").to_string(),
+            medium(if is_today { 10.0 } else { 9.6 }),
+            if is_today { WHITE } else { DIM },
             0.04,
             f32::INFINITY,
             None,

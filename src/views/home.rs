@@ -161,11 +161,11 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
         Some(21.0),
     );
     let meta_line = match app.wallet.as_ref() {
-        Some(wallet) => format!(
+        Some(wallet) if app.account.is_some() => format!(
             "{meta_line}  ·  MiBucks: {}",
             crate::wallet::format_coins(wallet.coins)
         ),
-        None => meta_line,
+        _ => meta_line,
     };
     paint_text(
         &p,

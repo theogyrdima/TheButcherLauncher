@@ -133,7 +133,8 @@ pub fn sidebar(app: &mut LauncherApp, ui: &mut Ui, _full: Rect) {
         p.rect_filled(pill, cr(11.0), active_fill);
     }
 
-    let help_rect = nav_item_rect(Page::Help.index());
+    let signed_in = app.is_signed_in();
+    let help_rect = nav_item_rect_for(Page::Help, signed_in);
     p.line_segment(
         [
             Pos2::new(NAV_X + 8.0, help_rect.top() - 11.0),
@@ -142,11 +143,12 @@ pub fn sidebar(app: &mut LauncherApp, ui: &mut Ui, _full: Rect) {
         egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 14)),
     );
 
-    for (i, page) in Page::ALL.iter().enumerate() {
-        let rect = nav_item_rect(i);
-        let resp = ui.interact(rect, ui.id().with(("nav_item", i)), Sense::click());
-        let active = app.nav_active[i];
-        let hover = app.nav_hover[i];
+    for page in visible_pages(signed_in) {
+        let idx = page.index();
+        let rect = nav_item_rect_for(page, signed_in);
+        let resp = ui.interact(rect, ui.id().with(("nav_item", idx)), Sense::click());
+        let active = app.nav_active[idx];
+        let hover = app.nav_hover[idx];
         // Translucent dark highlight when the cursor hovers a menu item.
         if hover > 0.004 {
             p.rect_filled(rect, cr(11.0), Color32::from_rgba_unmultiplied(0, 0, 0, (hover * 78.0).round() as u8));
@@ -171,7 +173,7 @@ pub fn sidebar(app: &mut LauncherApp, ui: &mut Ui, _full: Rect) {
         );
         let clicked_pos = resp.interact_pointer_pos();
         if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-            app.navigate_to(*page, &ctx, clicked_pos);
+            app.navigate_to(page, &ctx, clicked_pos);
         }
     }
 

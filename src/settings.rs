@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use std::time::SystemTime;
 
 pub const APP_NAME: &str = "TheButcherLauncher";
-pub const APP_VERSION: &str = "1.6.0";
+pub const APP_VERSION: &str = "1.7.0";
 pub const SETTINGS_DIR_NAME: &str = "TheButcherLauncher";
 
 /// Built-in Discord Application ID of TheButcherLauncher.
@@ -68,11 +68,11 @@ impl Default for Hotkeys {
             launch: "Enter".to_owned(),
             home: "1".to_owned(),
             settings: "2".to_owned(),
-            help: "3".to_owned(),
+            help: "5".to_owned(),
             help_alt: "F1".to_owned(),
             back: "Escape".to_owned(),
             account: "4".to_owned(),
-            mibucks: "5".to_owned(),
+            mibucks: "3".to_owned(),
         }
     }
 }
@@ -85,11 +85,11 @@ impl Hotkeys {
         "Запустить игру",
         "Главная",
         "Настройки",
+        "MiBucks",
+        "Аккаунт",
         "Помощь",
         "Помощь (доп.)",
         "Назад на главную",
-        "Аккаунт",
-        "MiBucks",
     ];
 
     pub fn get(&self, index: usize) -> &str {
@@ -97,11 +97,11 @@ impl Hotkeys {
             0 => &self.launch,
             1 => &self.home,
             2 => &self.settings,
-            3 => &self.help,
-            4 => &self.help_alt,
-            5 => &self.back,
-            6 => &self.account,
-            _ => &self.mibucks,
+            3 => &self.mibucks,
+            4 => &self.account,
+            5 => &self.help,
+            6 => &self.help_alt,
+            _ => &self.back,
         }
     }
 
@@ -110,11 +110,11 @@ impl Hotkeys {
             0 => self.launch = key.to_owned(),
             1 => self.home = key.to_owned(),
             2 => self.settings = key.to_owned(),
-            3 => self.help = key.to_owned(),
-            4 => self.help_alt = key.to_owned(),
-            5 => self.back = key.to_owned(),
-            6 => self.account = key.to_owned(),
-            _ => self.mibucks = key.to_owned(),
+            3 => self.mibucks = key.to_owned(),
+            4 => self.account = key.to_owned(),
+            5 => self.help = key.to_owned(),
+            6 => self.help_alt = key.to_owned(),
+            _ => self.back = key.to_owned(),
         }
     }
 
@@ -128,6 +128,24 @@ impl Hotkeys {
             }
         }
         self.set(action, id);
+    }
+}
+
+/// Migrates the old section hotkey layout (3 = Help, 5 = MiBucks) to the
+/// visual sidebar order (3 = MiBucks, 4 = Account, 5 = Help). Custom bindings
+/// are left untouched.
+pub fn migrate_hotkeys(hk: &mut Hotkeys) -> bool {
+    if hk.home == "1"
+        && hk.settings == "2"
+        && hk.help == "3"
+        && hk.account == "4"
+        && hk.mibucks == "5"
+    {
+        hk.mibucks = "3".to_owned();
+        hk.help = "5".to_owned();
+        true
+    } else {
+        false
     }
 }
 
@@ -814,8 +832,29 @@ mod tests {
         assert_eq!(s.hotkeys.launch, "Enter");
         assert_eq!(s.hotkeys.back, "Escape");
         assert_eq!(s.hotkeys.account, "4");
-        assert_eq!(s.hotkeys.mibucks, "5");
+        assert_eq!(s.hotkeys.mibucks, "3");
+        assert_eq!(s.hotkeys.help, "5");
         let round: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(round.hotkeys.home, "1");
+    }
+
+    #[test]
+    fn migrates_legacy_hotkeys_and_keeps_custom_bindings() {
+        let mut hk = Hotkeys::default();
+        hk.mibucks = "5".to_owned();
+        hk.help = "3".to_owned();
+        hk.account = "4".to_owned();
+        assert!(migrate_hotkeys(&mut hk));
+        assert_eq!(hk.mibucks, "3");
+        assert_eq!(hk.help, "5");
+        assert_eq!(hk.account, "4");
+        assert!(!migrate_hotkeys(&mut hk));
+
+        let mut custom = Hotkeys::default();
+        custom.help = "H".to_owned();
+        custom.mibucks = "M".to_owned();
+        assert!(!migrate_hotkeys(&mut custom));
+        assert_eq!(custom.help, "H");
+        assert_eq!(custom.mibucks, "M");
     }
 }

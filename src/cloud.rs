@@ -210,17 +210,31 @@ pub fn apply_account_payload(profile: &mut AccountProfile, account: &Value) {
     }
 }
 
+/// Refreshes the profile (name, @username, avatar gradient, linked providers,
+/// active profile card) from `GET /api/client/me` and returns recovered
+/// TheButcherID shop activity events. Also refreshes rotated OAuth tokens.
+pub fn fetch_client_me_events(
+    profile: &mut AccountProfile,
+) -> (Result<(), String>, Vec<crate::wallet::LedgerEntry>) {
+    let (status, value) = match api_request(profile, "GET", "/api/client/me", None) {
+        Ok(pair) => pair,
+        Err(err) => return (Err(err), Vec::new()),
+    };
+    if status != 200 {
+        return (Err(api_error_text(&value, status)), Vec::new());
+    }
+    let mut events = Vec::new();
+    if let Some(account) = value.get("account") {
+        apply_account_payload(profile, account);
+        events = crate::wallet::parse_thebutcher_shop_events(account);
+    }
+    (Ok(()), events)
+}
+
 /// Refreshes the profile (name, @username, avatar gradient, linked providers)
 /// from `GET /api/client/me`. Also refreshes rotated OAuth tokens when needed.
 pub fn fetch_client_me(profile: &mut AccountProfile) -> Result<(), String> {
-    let (status, value) = api_request(profile, "GET", "/api/client/me", None)?;
-    if status != 200 {
-        return Err(api_error_text(&value, status));
-    }
-    if let Some(account) = value.get("account") {
-        apply_account_payload(profile, account);
-    }
-    Ok(())
+    fetch_client_me_events(profile).0
 }
 
 /// Refreshes the TheButcherID access token using the stored refresh token.

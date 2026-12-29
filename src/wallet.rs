@@ -559,6 +559,22 @@ impl BankLedger {
         }
         let mut changed = false;
         for ev in events {
+            // Authoritative TheButcherID shop history replaces a fallback
+            // ledger entry detected earlier from a cloud balance delta.
+            if ev.event_id.starts_with("shop-activity:") && ev.kind == EntryKind::Debit {
+                let before = account.entries.len();
+                account.entries.retain(|e| {
+                    !(e.event_id.starts_with("shop:")
+                        && !e.event_id.starts_with("shop-activity:")
+                        && e.kind == ev.kind
+                        && e.service == ev.service
+                        && e.amount == ev.amount
+                        && (e.at - ev.at).abs() <= 300)
+                });
+                if account.entries.len() != before {
+                    changed = true;
+                }
+            }
             if account.add_event(ev) {
                 changed = true;
             }
@@ -590,6 +606,112 @@ fn purchase_card_title(card: &str, delta: i64) -> String {
         400 => "Покупка карточки «Золото»".to_owned(),
         _ => "Покупка карточки".to_owned(),
     }
+}
+
+fn extract_quoted(text: &str) -> Option<&str> {
+    let start = text.find('«')? + '«'.len_utf8();
+    let rest = &text[start..];
+    let end = rest.find('»')?;
+    let name = rest[..end].trim();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name)
+    }
+}
+
+fn parse_spent_mibucks(detail: &str) -> Option<i64> {
+    let idx = detail.find("Списано")?;
+    let rest = detail[idx + "Списано".len()..].trim();
+    let digits: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == ' ')
+        .filter(|c| c.is_ascii_digit())
+        .collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse::<i64>().ok()
+    }
+}
+
+fn parse_iso_unix(value: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|dt| dt.timestamp())
+}
+
+/// Parses the `shop_activity` list returned by TheButcherID (`/api/client/me`)
+/// into ledger events: real card purchases become debits and profile card
+/// changes become "other" entries. Used to restore historical operations.
+pub fn parse_thebutcher_shop_events(account: &Value) -> Vec<LedgerEntry> {
+    let mut out = Vec::new();
+    let Some(items) = account.get("shop_activity").and_then(Value::as_array) else {
+        return out;
+    };
+    for item in items {
+        let title = item.get("title").and_then(Value::as_str).unwrap_or("").trim();
+        if title.is_empty() {
+            continue;
+        }
+        let detail = item
+            .get("detail")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let id = item.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        let created = item
+            .get("created_at")
+            .or_else(|| item.get("createdAt"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let Some(at) = parse_iso_unix(created) else {
+            continue;
+        };
+        let event_id = if id.is_empty() {
+            format!("shop-activity:{at}:{title}")
+        } else {
+            format!("shop-activity:{id}")
+        };
+        if title.starts_with("Куплена карточка") {
+            let Some(price) = parse_spent_mibucks(detail).filter(|price| *price > 0) else {
+                continue;
+            };
+            let title_out = match extract_quoted(title) {
+                Some(name) => format!("Покупка карточки «{name}»"),
+                None => "Покупка карточки".to_owned(),
+            };
+            out.push(LedgerEntry {
+                id: 0,
+                event_id,
+                kind: EntryKind::Debit,
+                service: SERVICE_ID.to_owned(),
+                title: title_out,
+                detail: "Магазин карточек".to_owned(),
+                amount: -price,
+                balance_after: 0,
+                at,
+            });
+        } else if title.starts_with("Карточка профиля") {
+            let detail_out = match extract_quoted(detail) {
+                Some(name) => format!("Магазин карточек · Активна карточка «{name}»"),
+                None => "Магазин карточек".to_owned(),
+            };
+            out.push(LedgerEntry {
+                id: 0,
+                event_id,
+                kind: EntryKind::Other,
+                service: SERVICE_ID.to_owned(),
+                title: "Смена карточки профиля".to_owned(),
+                detail: detail_out,
+                amount: 0,
+                balance_after: 0,
+                at,
+            });
+        }
+    }
+    out
 }
 
 /// Classifies a cloud `mistrike` document update by its `updated_by` value.
@@ -977,6 +1099,65 @@ mod tests {
         let acc = ledger.accounts.get("tb_test").unwrap();
         assert!(acc.entries.is_empty());
         assert_eq!(acc.coins, 111);
+    }
+
+    #[test]
+    fn parses_recovered_thebutcherid_shop_activity() {
+        let account: Value = serde_json::from_str(
+            r#"{
+              "shop_activity": [
+                {"id":"ev_purchase","title":"Куплена карточка «Золото»","detail":"Списано 400 MiBucks из сохранения MiStrike. Карточка применена.","created_at":"2026-12-29T15:15:08.542Z"},
+                {"id":"ev_equip","title":"Карточка профиля изменена","detail":"Активна карточка «Золото».","created_at":"2026-12-29T17:41:00.951Z"},
+                {"id":"ev_bad","title":"Куплена карточка «Мороз»","detail":"Списано 0 MiBucks","created_at":"2026-12-29T17:41:00.951Z"}
+              ]
+            }"#,
+        )
+        .unwrap();
+        let events = parse_thebutcher_shop_events(&account);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].kind, EntryKind::Debit);
+        assert_eq!(events[0].service, SERVICE_ID);
+        assert_eq!(events[0].title, "Покупка карточки «Золото»");
+        assert_eq!(events[0].detail, "Магазин карточек");
+        assert_eq!(events[0].amount, -400);
+        assert_eq!(events[0].event_id, "shop-activity:ev_purchase");
+        assert!(events[0].at > 1_798_500_000);
+        assert_eq!(events[1].kind, EntryKind::Other);
+        assert_eq!(events[1].title, "Смена карточки профиля");
+        assert_eq!(
+            events[1].detail,
+            "Магазин карточек · Активна карточка «Золото»"
+        );
+        assert_eq!(events[1].amount, 0);
+    }
+
+    #[test]
+    fn shop_activity_replaces_cloud_delta_fallback_entry() {
+        let mut ledger = BankLedger::default();
+        let mut wallet = WalletInfo {
+            coins: 500,
+            account_id: "tb_test".to_owned(),
+            updated_at: 1_798_557_000,
+            ..Default::default()
+        };
+        assert!(ledger.apply_wallet(&wallet, 1_798_557_000, WalletSource::Game));
+        wallet.coins = 100;
+        let source = classify_cloud_update("TheButcherID · Магазин", "gold", 1_798_557_293);
+        assert!(ledger.apply_wallet(&wallet, 1_798_557_293, source));
+        let acc = ledger.account_for(&wallet).unwrap();
+        assert_eq!(acc.entries.len(), 1);
+        assert!(acc.entries[0].event_id.starts_with("shop:"));
+
+        let account: Value = serde_json::from_str(
+            r#"{"shop_activity":[{"id":"ev_purchase","title":"Куплена карточка «Золото»","detail":"Списано 400 MiBucks из сохранения MiStrike. Карточка применена.","created_at":"2026-12-29T15:14:53Z"}]}"#,
+        )
+        .unwrap();
+        let events = parse_thebutcher_shop_events(&account);
+        assert!(ledger.merge_events("tb_test", Some(&wallet), events));
+        let acc = ledger.account_for(&wallet).unwrap();
+        assert_eq!(acc.entries.len(), 1);
+        assert_eq!(acc.entries[0].event_id, "shop-activity:ev_purchase");
+        assert_eq!(acc.entries[0].amount, -400);
     }
 
     #[test]
