@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use std::time::SystemTime;
 
 pub const APP_NAME: &str = "TheButcherLauncher";
-pub const APP_VERSION: &str = "1.4.1";
+pub const APP_VERSION: &str = "1.5.0";
 pub const SETTINGS_DIR_NAME: &str = "TheButcherLauncher";
 
 /// Built-in Discord Application ID of TheButcherLauncher.
@@ -59,6 +59,7 @@ pub struct Hotkeys {
     pub help_alt: String,
     pub back: String,
     pub account: String,
+    pub mibucks: String,
 }
 
 impl Default for Hotkeys {
@@ -71,11 +72,12 @@ impl Default for Hotkeys {
             help_alt: "F1".to_owned(),
             back: "Escape".to_owned(),
             account: "4".to_owned(),
+            mibucks: "5".to_owned(),
         }
     }
 }
 
-pub const HOTKEY_ACTIONS: usize = 7;
+pub const HOTKEY_ACTIONS: usize = 8;
 
 impl Hotkeys {
     /// Short descriptions shown in the "Горячие клавиши" card.
@@ -87,6 +89,7 @@ impl Hotkeys {
         "Помощь (доп.)",
         "Назад на главную",
         "Аккаунт",
+        "MiBucks",
     ];
 
     pub fn get(&self, index: usize) -> &str {
@@ -97,7 +100,8 @@ impl Hotkeys {
             3 => &self.help,
             4 => &self.help_alt,
             5 => &self.back,
-            _ => &self.account,
+            6 => &self.account,
+            _ => &self.mibucks,
         }
     }
 
@@ -109,7 +113,8 @@ impl Hotkeys {
             3 => self.help = key.to_owned(),
             4 => self.help_alt = key.to_owned(),
             5 => self.back = key.to_owned(),
-            _ => self.account = key.to_owned(),
+            6 => self.account = key.to_owned(),
+            _ => self.mibucks = key.to_owned(),
         }
     }
 
@@ -808,6 +813,8 @@ mod tests {
         let s: Settings = serde_json::from_str(json).unwrap();
         assert_eq!(s.hotkeys.launch, "Enter");
         assert_eq!(s.hotkeys.back, "Escape");
+        assert_eq!(s.hotkeys.account, "4");
+        assert_eq!(s.hotkeys.mibucks, "5");
         let round: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(round.hotkeys.home, "1");
     }

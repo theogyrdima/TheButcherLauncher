@@ -39,6 +39,7 @@ fn parse_cli() -> LaunchOptions {
             "--page" if i + 1 < args.len() => {
                 opts.initial_page = match args[i + 1].to_lowercase().as_str() {
                     "settings" => Page::Settings,
+                    "mibucks" => Page::MiBucks,
                     "help" => Page::Help,
                     "account" => Page::Account,
                     _ => Page::Home,

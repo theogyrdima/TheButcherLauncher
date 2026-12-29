@@ -76,14 +76,22 @@ pub fn hero_primary_button_rect() -> Rect {
 }
 
 pub fn nav_item_rect(index: usize) -> Rect {
-    Rect::from_min_size(
-        Pos2::new(NAV_X, NAV_Y0 + index as f32 * NAV_STEP),
-        vec2(NAV_W, NAV_H),
-    )
+    let page = Page::ALL.get(index).copied().unwrap_or(Page::Home);
+    let y = if page == Page::Help {
+        // Help is pinned to the very bottom of the sidebar.
+        sidebar_rect().bottom() - 18.0 - NAV_H
+    } else {
+        let slot = Page::ALL[..index.min(Page::ALL.len())]
+            .iter()
+            .filter(|p| **p != Page::Help)
+            .count();
+        NAV_Y0 + slot as f32 * NAV_STEP
+    };
+    Rect::from_min_size(Pos2::new(NAV_X, y), vec2(NAV_W, NAV_H))
 }
 
 pub fn nav_y_for(page: Page) -> f32 {
-    NAV_Y0 + page.index() as f32 * NAV_STEP
+    nav_item_rect(page.index()).top()
 }
 
 pub fn now_unix() -> i64 {
@@ -110,19 +118,27 @@ fn load_texture(ctx: &Context, name: &str, bytes: &[u8]) -> egui::TextureHandle 
 pub enum Page {
     Home,
     Settings,
-    Help,
+    MiBucks,
     Account,
+    Help,
 }
 
 impl Page {
-    pub const ALL: [Page; 4] = [Page::Home, Page::Settings, Page::Help, Page::Account];
+    pub const ALL: [Page; 5] = [
+        Page::Home,
+        Page::Settings,
+        Page::MiBucks,
+        Page::Account,
+        Page::Help,
+    ];
 
     pub fn index(self) -> usize {
         match self {
             Page::Home => 0,
             Page::Settings => 1,
-            Page::Help => 2,
+            Page::MiBucks => 2,
             Page::Account => 3,
+            Page::Help => 4,
         }
     }
 
@@ -130,8 +146,9 @@ impl Page {
         match self {
             Page::Home => Icon::Home,
             Page::Settings => Icon::Settings,
-            Page::Help => Icon::Help,
+            Page::MiBucks => Icon::Wallet,
             Page::Account => Icon::Account,
+            Page::Help => Icon::Help,
         }
     }
 
@@ -139,8 +156,45 @@ impl Page {
         match self {
             Page::Home => "Главная",
             Page::Settings => "Настройки",
-            Page::Help => "Помощь",
+            Page::MiBucks => "MiBucks",
             Page::Account => "Аккаунт",
+            Page::Help => "Помощь",
+        }
+    }
+}
+
+/// Filter of the MiBucks operation history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BankFilter {
+    All,
+    Accrual,
+    Debit,
+    Other,
+}
+
+impl BankFilter {
+    pub const ALL: [BankFilter; 4] = [
+        BankFilter::All,
+        BankFilter::Accrual,
+        BankFilter::Debit,
+        BankFilter::Other,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BankFilter::All => "Все",
+            BankFilter::Accrual => "Начисления",
+            BankFilter::Debit => "Списания",
+            BankFilter::Other => "Остальное",
+        }
+    }
+
+    pub fn matches(self, kind: wallet::EntryKind) -> bool {
+        match self {
+            BankFilter::All => true,
+            BankFilter::Accrual => kind == wallet::EntryKind::Accrual,
+            BankFilter::Debit => kind == wallet::EntryKind::Debit,
+            BankFilter::Other => kind == wallet::EntryKind::Other,
         }
     }
 }
@@ -323,8 +377,8 @@ pub struct LauncherApp {
     /// Measured rect of the Home "Продолжить игру" pill (for snow on its edge).
     pub tag_pill_rect: Option<Rect>,
     pub nav_y: f32,
-    pub nav_active: [f32; 4],
-    pub nav_hover: [f32; 4],
+    pub nav_active: [f32; 5],
+    pub nav_hover: [f32; 5],
 
     // Settings & game state
     pub settings: Settings,
@@ -419,6 +473,10 @@ pub struct LauncherApp {
     /// Latest MiBucks balance reported by the game (wallet file / registry).
     pub wallet: Option<wallet::WalletInfo>,
     pub wallet_poll_at: Instant,
+    /// Persistent MiBucks statement (accruals, debits and other operations).
+    pub bank: wallet::BankLedger,
+    pub bank_filter: BankFilter,
+    pub bank_scroll: f32,
     pub progress_state: ProgressState,
     pub progress_rx: Option<Receiver<Result<ProgressOutcome, String>>>,
     pub progress_owner: String,
@@ -464,7 +522,7 @@ impl LauncherApp {
         let launch_args_error = settings::split_args(&settings.launch_args).err();
 
         let page = opts.initial_page;
-        let mut nav_active = [0.0f32; 4];
+        let mut nav_active = [0.0f32; 5];
         nav_active[page.index()] = 1.0;
 
         // Account: saved profile + OAuth config. Skipped in screenshot mode so
@@ -530,6 +588,35 @@ impl LauncherApp {
             include_bytes!("../assets/menu_glass.png"),
         );
 
+        let bank_preview = std::env::var("THE_BUTCHER_BANK_PREVIEW")
+            .map(|v| !v.is_empty() && v != "0")
+            .unwrap_or(false);
+        let wallet = if bank_preview {
+            Some(wallet::preview_wallet(now_unix()))
+        } else if preview_kind.is_empty() {
+            wallet::read_wallet()
+        } else {
+            None
+        };
+        let bank = if bank_preview {
+            wallet::preview_ledger(now_unix())
+        } else if shot_mode || account_preview {
+            wallet::BankLedger::default()
+        } else {
+            let mut ledger = wallet::BankLedger::load();
+            if let Some(w) = wallet.as_ref() {
+                let source = if w.from_game {
+                    wallet::WalletSource::Game
+                } else {
+                    wallet::WalletSource::Registry
+                };
+                if ledger.apply_wallet(w, now_unix(), source) {
+                    let _ = ledger.save();
+                }
+            }
+            ledger
+        };
+
         let mut app = Self {
             page,
             page_anim: 1.0,
@@ -538,7 +625,7 @@ impl LauncherApp {
             tag_pill_rect: None,
             nav_y: nav_y_for(page),
             nav_active,
-            nav_hover: [0.0; 4],
+            nav_hover: [0.0; 5],
 
             settings,
             settings_path,
@@ -612,8 +699,11 @@ impl LauncherApp {
             account_error: None,
             sign_in,
             account_preview,
-            wallet: if preview_kind.is_empty() { wallet::read_wallet() } else { None },
+            wallet,
             wallet_poll_at: Instant::now(),
+            bank,
+            bank_filter: BankFilter::All,
+            bank_scroll: 0.0,
             progress_state: ProgressState::Idle,
             progress_rx: None,
             progress_owner: String::new(),
@@ -756,6 +846,24 @@ impl LauncherApp {
     // -----------------------------------------------------------------------
     // Navigation
     // -----------------------------------------------------------------------
+
+    /// Replaces the current wallet snapshot and keeps the MiBucks ledger in
+    /// sync, persisting new operations to mibucks_ledger.json.
+    fn set_wallet(&mut self, fresh: Option<wallet::WalletInfo>, source: wallet::WalletSource) -> bool {
+        self.wallet = fresh;
+        if self.account_preview || self.screenshot.is_some() {
+            return false;
+        }
+        let Some(w) = self.wallet.clone() else {
+            return false;
+        };
+        if self.bank.apply_wallet(&w, now_unix(), source) {
+            let _ = self.bank.save();
+            true
+        } else {
+            false
+        }
+    }
 
     pub fn navigate_to(&mut self, page: Page, ctx: &Context, _click: Option<Pos2>) {
         if self.page == page {
@@ -907,7 +1015,13 @@ impl LauncherApp {
                 ),
             }
             // Pick up the wallet balance the game just wrote before uploading it.
-            self.wallet = wallet::read_wallet();
+            let fresh = wallet::read_wallet();
+            let source = if fresh.as_ref().map(|w| w.from_game).unwrap_or(true) {
+                wallet::WalletSource::Game
+            } else {
+                wallet::WalletSource::Registry
+            };
+            self.set_wallet(fresh, source);
             // Save MiStrike progress to the signed-in account after every game session.
             if self.account.is_some() && self.sign_in.is_none() {
                 self.start_progress_sync(ProgressOp::Upload, ctx);
@@ -1965,7 +2079,7 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
         match result {
             Ok(outcome) => {
                 let mut save_error: Option<String> = None;
-                self.wallet = outcome.wallet.clone();
+                self.set_wallet(outcome.wallet.clone(), wallet::WalletSource::Cloud);
                 if let Some(profile) = self.account.as_mut() {
                     let changed = profile.access_token != outcome.profile.access_token
                         || profile.refresh_token != outcome.profile.refresh_token
@@ -2123,6 +2237,7 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
                         }
                     }
                     Page::Settings => "Настройки · настраивает запуск",
+                    Page::MiBucks => "MiBucks · банк TheButcherStudios",
                     Page::Help => "Помощь · изучает лаунчер",
                     Page::Account => "Аккаунт · профиль TheButcher",
                 };
@@ -2232,6 +2347,8 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
             self.navigate_to(Page::Settings, ctx, None);
         } else if pressed(&hotkeys.help) || pressed(&hotkeys.help_alt) {
             self.navigate_to(Page::Help, ctx, None);
+        } else if pressed(&hotkeys.mibucks) {
+            self.navigate_to(Page::MiBucks, ctx, None);
         } else if pressed(&hotkeys.account) {
             self.navigate_to(Page::Account, ctx, None);
         } else if pressed(&hotkeys.back) && self.page != Page::Home {
@@ -2374,7 +2491,7 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
                 .map(|k| ctx.input(|i| i.key_pressed(k)))
                 .unwrap_or(false)
         };
-        let (k_launch, k_home, k_settings, k_help, k_help_alt, k_back, k_account) = (
+        let (k_launch, k_home, k_settings, k_help, k_help_alt, k_back, k_account, k_mibucks) = (
             pressed(&hk.launch),
             pressed(&hk.home),
             pressed(&hk.settings),
@@ -2382,11 +2499,14 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
             pressed(&hk.help_alt),
             pressed(&hk.back),
             pressed(&hk.account),
+            pressed(&hk.mibucks),
         );
         if k_home {
             self.navigate_to(Page::Home, ctx, None);
         } else if k_settings {
             self.navigate_to(Page::Settings, ctx, None);
+        } else if k_mibucks {
+            self.navigate_to(Page::MiBucks, ctx, None);
         } else if k_help || k_help_alt {
             self.navigate_to(Page::Help, ctx, None);
         } else if k_account {
@@ -2502,7 +2622,7 @@ impl eframe::App for LauncherApp {
                         })
                         .unwrap_or(true);
                     if changed {
-                        self.wallet = Some(fresh);
+                        self.set_wallet(Some(fresh), wallet::WalletSource::Game);
                     }
                 }
             }
@@ -2615,6 +2735,7 @@ impl eframe::App for LauncherApp {
                     match page {
                         Page::Home => views::home::show(self, &mut page_ui, page_rect),
                         Page::Settings => views::settings::show(self, &mut page_ui, page_rect),
+                        Page::MiBucks => views::mibucks::show(self, &mut page_ui, page_rect),
                         Page::Help => views::help::show(self, &mut page_ui, page_rect),
                         Page::Account => views::account::show(self, &mut page_ui, page_rect),
                     }

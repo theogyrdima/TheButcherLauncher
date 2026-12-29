@@ -97,7 +97,29 @@ pub fn ledges_for(page: Page, tag_pill: Option<Rect>, hide_account_main_snow: bo
             out.push(Ledge {
                 x0: right_x,
                 x1: m.right(),
-                y: top + 276.0 + 14.0,
+                y: top + crate::views::help::hotkeys_card_height() + 14.0,
+                radius: 16.0,
+            });
+        }
+        Page::MiBucks => {
+            // Mirrors the three cards in views/mibucks.rs.
+            let (bank, overview, history) = crate::views::mibucks::card_rects();
+            out.push(Ledge {
+                x0: bank.left(),
+                x1: bank.right(),
+                y: bank.top(),
+                radius: 20.0,
+            });
+            out.push(Ledge {
+                x0: overview.left(),
+                x1: overview.right(),
+                y: overview.top(),
+                radius: 16.0,
+            });
+            out.push(Ledge {
+                x0: history.left(),
+                x1: history.right(),
+                y: history.top(),
                 radius: 16.0,
             });
         }

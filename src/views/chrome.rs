@@ -121,8 +121,9 @@ pub fn sidebar(app: &mut LauncherApp, ui: &mut Ui, _full: Rect) {
     );
 
     // ---- Navigation -------------------------------------------------------
-    // Only Home (MiStrike) uses the raspberry accent #BD1252; Settings, Help
-    // and Account stay strictly black-and-white: white active pill with dark content.
+    // Only Home (MiStrike) uses the raspberry accent #BD1252; Settings,
+    // MiBucks, Account and Help stay strictly black-and-white: white active
+    // pill with dark content. Help is pinned to the very bottom of the sidebar.
     let home_accent = app.page == Page::Home;
     let active_fill = if home_accent { GAME_ACCENT } else { WHITE };
     let active_ink = if home_accent { WHITE } else { Color32::from_rgb(15, 15, 17) };
@@ -131,6 +132,15 @@ pub fn sidebar(app: &mut LauncherApp, ui: &mut Ui, _full: Rect) {
     if av_sum > 0.01 {
         p.rect_filled(pill, cr(11.0), active_fill);
     }
+
+    let help_rect = nav_item_rect(Page::Help.index());
+    p.line_segment(
+        [
+            Pos2::new(NAV_X + 8.0, help_rect.top() - 11.0),
+            Pos2::new(NAV_X + NAV_W - 8.0, help_rect.top() - 11.0),
+        ],
+        egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 14)),
+    );
 
     for (i, page) in Page::ALL.iter().enumerate() {
         let rect = nav_item_rect(i);

@@ -13,6 +13,11 @@ fn card_fill() -> Color32 {
     CARD
 }
 
+/// Height of the hotkeys card (grows with the number of rebindable actions).
+pub fn hotkeys_card_height() -> f32 {
+    80.0 + settings::HOTKEY_ACTIONS as f32 * 28.0
+}
+
 pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
     let ctx = ui.ctx().clone();
     let p = ui.painter().clone();
@@ -128,7 +133,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
     // ---- Right column: hotkeys (click a keycap to rebind) ----------------
     let right_x = left.right() + 16.0;
     let right_w = rect.right() - right_x;
-    let hot_h = 276.0;
+    let hot_h = hotkeys_card_height();
     let hot = Rect::from_min_size(Pos2::new(right_x, top), vec2(right_w, hot_h));
     fx::card(&p, hot, 16.0, card_fill());
     card_label(&p, hot, Icon::Sparkle, "Горячие клавиши");

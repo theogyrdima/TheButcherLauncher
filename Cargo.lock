@@ -2886,7 +2886,7 @@ dependencies = [
 
 [[package]]
 name = "the-butcher-launcher"
-version = "1.4.1"
+version = "1.5.0"
 dependencies = [
  "chrono",
  "editpe",
