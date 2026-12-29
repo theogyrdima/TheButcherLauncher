@@ -393,6 +393,8 @@ impl BankLedger {
             WalletSource::Game | WalletSource::CloudMistrike { .. } => {
                 let cloud = matches!(source, WalletSource::CloudMistrike { .. });
                 let prefix = if cloud { "miStrike-cloud" } else { "miStrike" };
+                let new_bits = wallet.unlocked_mask & !account.unlocked_mask;
+                let unlocked_names = skin_names_from_bits(new_bits);
                 if delta != 0 {
                     let (kind, title, detail) = if delta > 0 {
                         (
@@ -400,17 +402,26 @@ impl BankLedger {
                             "Награда в MiStrike".to_owned(),
                             "Игровой прогресс".to_owned(),
                         )
+                    } else if !unlocked_names.is_empty() {
+                        if unlocked_names.len() == 1 {
+                            (
+                                EntryKind::Debit,
+                                format!("Покупка скина «{}» в MiStrike", unlocked_names[0]),
+                                format!("Скин «{}»", unlocked_names[0]),
+                            )
+                        } else {
+                            (
+                                EntryKind::Debit,
+                                "Покупка скинов в MiStrike".to_owned(),
+                                format!("Скины {}", skin_title_list(&unlocked_names)),
+                            )
+                        }
                     } else if wallet.skin != account.skin {
+                        let name = mistrike_skin_name(wallet.skin.max(0));
                         (
                             EntryKind::Debit,
-                            "Покупка скина в MiStrike".to_owned(),
-                            format!("Скин №{}", wallet.skin.max(0)),
-                        )
-                    } else if wallet.unlocked_mask != account.unlocked_mask {
-                        (
-                            EntryKind::Debit,
-                            "Открытие скинов в MiStrike".to_owned(),
-                            "Скины".to_owned(),
+                            format!("Покупка скина «{name}» в MiStrike"),
+                            format!("Скин «{name}»"),
                         )
                     } else {
                         (
@@ -434,16 +445,15 @@ impl BankLedger {
                         changed = true;
                     }
                 } else if wallet.skin != account.skin || wallet.unlocked_mask != account.unlocked_mask {
-                    let (title, detail) = if wallet.unlocked_mask != account.unlocked_mask {
-                        let count = (wallet.unlocked_mask.max(0) as u64).count_ones();
+                    let (title, detail) = if !unlocked_names.is_empty() {
                         (
                             "Открыты скины в MiStrike".to_owned(),
-                            format!("Доступно скинов: {count}"),
+                            format!("Скины {}", skin_title_list(&unlocked_names)),
                         )
                     } else {
                         (
                             "Смена скина в MiStrike".to_owned(),
-                            format!("Скин №{}", wallet.skin.max(0)),
+                            format!("Скин «{}»", mistrike_skin_name(wallet.skin.max(0))),
                         )
                     };
                     let ev = LedgerEntry {
@@ -714,6 +724,58 @@ pub fn parse_thebutcher_shop_events(account: &Value) -> Vec<LedgerEntry> {
     out
 }
 
+/// MiStrike skin names in index order (ShooterContent.SkinNames).
+pub const MISTRIKE_SKIN_NAMES: [&str; 16] = [
+    "БЕЗУМНАЯ",
+    "ДОБРАЯ",
+    "КОРОТКОВОЛОСАЯ",
+    "КЕПОЧКА",
+    "СПЯЩАЯ",
+    "МИЛА",
+    "2D-МИТА",
+    "ТЁМНАЯ",
+    "ЧИБИ",
+    "ЯДРО",
+    "ЖУТКАЯ",
+    "МАЛЫШКА",
+    "МАНЕКЕН",
+    "НАСТОЯЩАЯ",
+    "ИГРОК",
+    "ФАММ СОУЛ",
+];
+
+/// MiStrike skin prices in MiBucks (ShooterContent.SkinPrices).
+pub const MISTRIKE_SKIN_PRICES: [i64; 16] = [
+    100, 150, 250, 400, 600, 200, 300, 450, 500, 650, 700, 750, 800, 900, 0, 1500,
+];
+
+/// Display name of a MiStrike skin index.
+pub fn mistrike_skin_name(index: i64) -> String {
+    if (0..16).contains(&index) {
+        MISTRIKE_SKIN_NAMES[index as usize].to_owned()
+    } else {
+        format!("№{}", index.max(0))
+    }
+}
+
+fn skin_names_from_bits(mask: i64) -> Vec<String> {
+    let mut out = Vec::new();
+    for (index, name) in MISTRIKE_SKIN_NAMES.iter().enumerate() {
+        if (mask & (1 << index)) != 0 && MISTRIKE_SKIN_PRICES[index] > 0 {
+            out.push((*name).to_owned());
+        }
+    }
+    out
+}
+
+fn skin_title_list(names: &[String]) -> String {
+    names
+        .iter()
+        .map(|name| format!("«{name}»"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Classifies a cloud `mistrike` document update by its `updated_by` value.
 pub fn classify_cloud_update(updated_by: &str, profile_card: &str, at: i64) -> WalletSource {
     let by = updated_by.trim();
@@ -843,7 +905,7 @@ pub fn preview_ledger(now: i64) -> BankLedger {
         "Награда за мини-игру Block Blast",
         "3 663 очка · 38 линий",
         73,
-        now - 1_800,
+        now - 3_600,
         "preview:blockblast:1",
     );
     push(
@@ -883,12 +945,30 @@ pub fn preview_ledger(now: i64) -> BankLedger {
         "preview:shop:2",
     );
     push(
+        EntryKind::Accrual,
+        SERVICE_MISTRIKE,
+        "Награда в MiStrike",
+        "Игровой прогресс",
+        250,
+        now - 600,
+        "preview:mistrike:reward",
+    );
+    push(
+        EntryKind::Debit,
+        SERVICE_MISTRIKE,
+        "Покупка скина «ДОБРАЯ» в MiStrike",
+        "Скин «ДОБРАЯ»",
+        -150,
+        now - 1_800,
+        "preview:mistrike:skin",
+    );
+    push(
         EntryKind::Other,
         SERVICE_MISTRIKE,
         "Смена скина в MiStrike",
-        "Скин №14",
+        "Скин «ИГРОК»",
         0,
-        now - 4 * day,
+        now - 6 * day,
         "preview:skin:1",
     );
     let mut ledger = BankLedger::default();
@@ -985,13 +1065,15 @@ mod tests {
         assert_eq!(acc.entries[0].amount, 150);
 
         wallet.coins = 200;
-        wallet.skin = 2;
+        wallet.skin = 1;
+        wallet.unlocked_mask = 1 << 1;
         wallet.updated_at = 1_200;
         assert!(ledger.apply_wallet(&wallet, 1_200, WalletSource::Game));
         let acc = ledger.account_for(&wallet).unwrap();
         assert_eq!(acc.entries[0].kind, EntryKind::Debit);
-        assert_eq!(acc.entries[0].title, "Покупка скина в MiStrike");
-        assert_eq!(acc.entries[0].detail, "Скин №2");
+        assert_eq!(acc.entries[0].service, SERVICE_MISTRIKE);
+        assert_eq!(acc.entries[0].title, "Покупка скина «ДОБРАЯ» в MiStrike");
+        assert_eq!(acc.entries[0].detail, "Скин «ДОБРАЯ»");
         assert_eq!(acc.entries[0].amount, -50);
 
         // Same balance, only the selected skin changed -> Other entry.
@@ -1001,6 +1083,7 @@ mod tests {
         let acc = ledger.account_for(&wallet).unwrap();
         assert_eq!(acc.entries[0].kind, EntryKind::Other);
         assert_eq!(acc.entries[0].title, "Смена скина в MiStrike");
+        assert_eq!(acc.entries[0].detail, "Скин «КЕПОЧКА»");
         assert_eq!(acc.entries[0].amount, 0);
 
         // No changes -> no new entry.
@@ -1168,10 +1251,19 @@ mod tests {
         let wallet = preview_wallet(1_800_000_000);
         let acc = parsed.account_for(&wallet).unwrap();
         assert_eq!(acc.coins, 2450);
-        assert_eq!(acc.entries.len(), 6);
-        assert_eq!(acc.entries[0].service, SERVICE_GRAM);
-        assert_eq!(acc.entries[0].title, "Награда за мини-игру Block Blast");
-        assert_eq!(acc.entries[2].title, "Покупка карточки «Золото»");
+        assert_eq!(acc.entries.len(), 8);
+        assert_eq!(acc.entries[0].service, SERVICE_MISTRIKE);
+        assert_eq!(acc.entries[0].title, "Награда в MiStrike");
+        assert_eq!(acc.entries[1].title, "Покупка скина «ДОБРАЯ» в MiStrike");
+        assert_eq!(acc.entries[4].title, "Покупка карточки «Золото»");
+        assert!(acc
+            .entries
+            .iter()
+            .any(|e| e.title == "Награда в MiStrike" && e.amount == 250));
+        assert!(acc
+            .entries
+            .iter()
+            .any(|e| e.title == "Покупка скина «ДОБРАЯ» в MiStrike" && e.amount == -150));
     }
 }
 

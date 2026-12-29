@@ -1147,13 +1147,10 @@ impl LauncherApp {
                 ),
             }
             // Pick up the wallet balance the game just wrote before uploading it.
+            // Even a registry-only snapshot after game exit is real MiStrike
+            // progress, so it must be attributed to MiStrike operations.
             let fresh = wallet::read_wallet();
-            let source = if fresh.as_ref().map(|w| w.from_game).unwrap_or(true) {
-                wallet::WalletSource::Game
-            } else {
-                wallet::WalletSource::Registry
-            };
-            self.set_wallet(fresh, source);
+            self.set_wallet(fresh, wallet::WalletSource::Game);
             // Save MiStrike progress to the signed-in account after every game session.
             if self.account.is_some() && self.sign_in.is_none() {
                 self.start_progress_sync(ProgressOp::Upload, ctx);
@@ -2778,7 +2775,15 @@ impl eframe::App for LauncherApp {
         if self.wallet_poll_at.elapsed().as_secs_f32() >= 2.0 {
             self.wallet_poll_at = Instant::now();
             if !self.account_preview && self.screenshot.is_none() {
-                if let Some(fresh) = wallet::read_file() {
+                // During a game session the wallet file is preferred, but the
+                // MiStrike registry save is also watched in case the build does
+                // not write mistrike_wallet.json.
+                let fresh = if self.running.is_some() {
+                    wallet::read_wallet()
+                } else {
+                    wallet::read_file()
+                };
+                if let Some(fresh) = fresh {
                     let changed = self
                         .wallet
                         .as_ref()
