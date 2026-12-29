@@ -6,3 +6,11 @@
 *.pdb
 *.tmp
 .DS_Store
+/settings.json
+/account.json
+/installed_game.json
+/mistrike_wallet.json
+/cache/
+/game_backup/
+/webview2/
+/Library/

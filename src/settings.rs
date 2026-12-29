@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use std::time::SystemTime;
 
 pub const APP_NAME: &str = "TheButcherLauncher";
-pub const APP_VERSION: &str = "1.4.0";
+pub const APP_VERSION: &str = "1.4.1";
 pub const SETTINGS_DIR_NAME: &str = "TheButcherLauncher";
 
 /// Built-in Discord Application ID of TheButcherLauncher.
@@ -290,22 +290,15 @@ fn copy_recursively(src: &Path, dst: &Path) -> bool {
     }
 }
 
-/// Moves existing launcher files from the old `%APPDATA%\TheButcherLauncher`
-/// root into the new root (`C:\Program Files\TheButcherLauncher`) on first use.
-#[cfg(all(windows, not(test)))]
-fn migrate_legacy_root(new_root: &Path) {
-    if new_root.join("settings.json").exists()
-        || new_root.join("account.json").exists()
-        || new_root.join("installed_game.json").exists()
-    {
+/// Moves every missing launcher file from an old root (`old`) into `new_root`,
+/// merging folder by folder. Existing files in `new_root` win, so a partially
+/// populated new folder (e.g. only `settings.json`) does not block the rest of
+/// the old data from being moved.
+fn merge_legacy_root(new_root: &Path, old: &Path) {
+    if new_root == old || !old.is_dir() {
         return;
     }
-    let Some(appdata) = std::env::var_os("APPDATA") else { return; };
-    let old = PathBuf::from(appdata).join(SETTINGS_DIR_NAME);
-    if old == new_root || !old.is_dir() {
-        return;
-    }
-    if let Ok(entries) = fs::read_dir(&old) {
+    if let Ok(entries) = fs::read_dir(old) {
         for entry in entries.flatten() {
             let name = entry.file_name();
             if name == "cache" {
@@ -331,7 +324,18 @@ fn migrate_legacy_root(new_root: &Path) {
         }
     }
     let _ = fs::remove_dir_all(old.join("cache"));
-    let _ = fs::remove_dir(&old);
+    let _ = fs::remove_dir_all(old);
+    let _ = fs::remove_dir(old);
+}
+
+/// Moves existing launcher files from the old `%APPDATA%\TheButcherLauncher`
+/// root into the new root (`C:\Program Files\TheButcherLauncher`). Runs on
+/// every launch so files left over from a previous partial migration are moved.
+#[cfg(all(windows, not(test)))]
+fn migrate_legacy_root(new_root: &Path) {
+    let Some(appdata) = std::env::var_os("APPDATA") else { return; };
+    let old = PathBuf::from(appdata).join(SETTINGS_DIR_NAME);
+    merge_legacy_root(new_root, &old);
 }
 
 #[cfg(all(windows, not(test)))]
@@ -760,6 +764,34 @@ mod tests {
             install_dir_from_pick(Path::new(r"C:\TheButcherLauncher\Library\mistrike")),
             PathBuf::from(r"C:\TheButcherLauncher\Library\mistrike")
         );
+    }
+
+    #[test]
+    fn merge_legacy_root_moves_missing_files_even_if_settings_exist() {
+        let base = std::env::temp_dir().join(format!("tb-merge-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let old = base.join("old");
+        let new = base.join("new");
+        fs::create_dir_all(old.join("webview2")).unwrap();
+        fs::create_dir_all(old.join("cache")).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        fs::write(old.join("settings.json"), "old-settings").unwrap();
+        fs::write(new.join("settings.json"), "new-settings").unwrap();
+        fs::write(old.join("account.json"), "account").unwrap();
+        fs::write(old.join("webview2").join("cookie"), "cookie").unwrap();
+        fs::write(old.join("cache").join("dl.zip"), "junk").unwrap();
+
+        merge_legacy_root(&new, &old);
+
+        assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), "new-settings");
+        assert_eq!(fs::read_to_string(new.join("account.json")).unwrap(), "account");
+        assert_eq!(
+            fs::read_to_string(new.join("webview2").join("cookie")).unwrap(),
+            "cookie"
+        );
+        assert!(!new.join("cache").exists());
+        assert!(!old.exists());
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
