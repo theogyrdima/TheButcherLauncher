@@ -63,6 +63,19 @@ pub fn card(p: &Painter, rect: Rect, radius: f32, fill: Color32) {
 // Snow
 // ---------------------------------------------------------------------------
 
+/// Snow season: November 1 through January 31 inclusive. After January 31
+/// snow (both falling flakes and settled caps) turns off until next November.
+pub fn snow_active_on(month: u32, day: u32) -> bool {
+    matches!(month, 11 | 12) || (month == 1 && (1..=31).contains(&day))
+}
+
+/// Whether snow should be active right now (local calendar date).
+pub fn snow_active_now() -> bool {
+    use chrono::Datelike;
+    let now = chrono::Local::now();
+    snow_active_on(now.month(), now.day())
+}
+
 pub fn paint_snow(p: &Painter, clip_rect: Rect, time: f32, holiday: bool) {
     if !holiday {
         return;
@@ -338,3 +351,17 @@ pub fn paint_effects(p: &Painter, sparks: &[Spark], ripples: &[Ripple]) {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snow_runs_through_january_31_inclusive() {
+        assert!(snow_active_on(11, 1));
+        assert!(snow_active_on(12, 31));
+        assert!(snow_active_on(1, 1));
+        assert!(snow_active_on(1, 31));
+        assert!(!snow_active_on(2, 1));
+        assert!(!snow_active_on(10, 31));
+    }
+}

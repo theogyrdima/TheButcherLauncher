@@ -2820,14 +2820,21 @@ impl eframe::App for LauncherApp {
         let page_anim = self.page_anim;
         let page_dir = self.page_dir;
 
-        // Snow settles on the current page's panels and can be swept off with the cursor.
+        // Snow settles on the current page's panels and can be swept off with
+        // the cursor. Snow season runs through January 31 inclusive; after that
+        // both falling snow and settled caps are turned off.
+        let snow_on = fx::snow_active_now();
         let pointer = ctx.input(|i| i.pointer.latest_pos());
         let signed_in_account = self.account.is_some() && self.sign_in.is_none();
-        self.snow.sync(&snow::ledges_for(
-            self.page,
-            self.tag_pill_rect,
-            signed_in_account,
-        ));
+        if snow_on {
+            self.snow.sync(&snow::ledges_for(
+                self.page,
+                self.tag_pill_rect,
+                signed_in_account,
+            ));
+        } else {
+            self.snow.sync(&[]);
+        }
         self.snow.update(self.dt, pointer);
 
         egui::CentralPanel::default()
@@ -2913,7 +2920,7 @@ impl eframe::App for LauncherApp {
 
                 // Settled snow on panels, falling snow and crumbs brushed off by the cursor.
                 self.snow.paint(&p, full);
-                fx::paint_snow(&p, full.shrink(4.0), self.time, true);
+                fx::paint_snow(&p, full.shrink(4.0), self.time, snow_on);
 
                 fx::paint_effects(&p, &self.sparks, &self.ripples);
 
