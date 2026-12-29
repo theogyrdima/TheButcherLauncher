@@ -197,6 +197,15 @@ impl BankFilter {
             BankFilter::Other => kind == wallet::EntryKind::Other,
         }
     }
+
+    pub fn index(self) -> usize {
+        match self {
+            BankFilter::All => 0,
+            BankFilter::Accrual => 1,
+            BankFilter::Debit => 2,
+            BankFilter::Other => 3,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -354,7 +363,7 @@ pub enum ProgressState {
 
 pub enum SyncResultKind {
     Uploaded { at: i64 },
-    Downloaded { at: i64 },
+    Downloaded { at: i64, updated_by: String },
     InSync { at: i64 },
     Empty,
 }
@@ -365,6 +374,10 @@ pub struct ProgressOutcome {
     pub synced_settings: Option<cloud::SyncedSettings>,
     /// Latest MiBucks wallet snapshot (from the game's file or the registry).
     pub wallet: Option<wallet::WalletInfo>,
+    /// How a cloud balance change should be labelled in the MiBucks ledger.
+    pub wallet_source: wallet::WalletSource,
+    /// GRAM Tracker Block Blast rewards parsed from the cloud document.
+    pub gram_events: Vec<wallet::LedgerEntry>,
 }
 
 pub struct LauncherApp {
@@ -473,10 +486,15 @@ pub struct LauncherApp {
     /// Latest MiBucks balance reported by the game (wallet file / registry).
     pub wallet: Option<wallet::WalletInfo>,
     pub wallet_poll_at: Instant,
-    /// Persistent MiBucks statement (accruals, debits and other operations).
+    /// Persistent MiBucks activity ledger (accruals, debits and other operations).
     pub bank: wallet::BankLedger,
     pub bank_filter: BankFilter,
+    pub bank_filter_anim: f32,
+    pub bank_list_anim: f32,
     pub bank_scroll: f32,
+    pub bank_scroll_target: f32,
+    pub bank_balance_shown: f32,
+    pub bank_balance_pulse: f32,
     pub progress_state: ProgressState,
     pub progress_rx: Option<Receiver<Result<ProgressOutcome, String>>>,
     pub progress_owner: String,
@@ -588,16 +606,39 @@ impl LauncherApp {
             include_bytes!("../assets/menu_glass.png"),
         );
 
-        let bank_preview = std::env::var("THE_BUTCHER_BANK_PREVIEW")
-            .map(|v| !v.is_empty() && v != "0")
-            .unwrap_or(false);
-        let wallet = if bank_preview {
+        let bank_preview = ["THE_BUTCHER_MIBUCKS_PREVIEW", "THE_BUTCHER_BANK_PREVIEW"]
+            .iter()
+            .any(|key| {
+                std::env::var(key)
+                    .map(|v| !v.is_empty() && v != "0")
+                    .unwrap_or(false)
+            });
+        let mut wallet = if bank_preview {
             Some(wallet::preview_wallet(now_unix()))
         } else if preview_kind.is_empty() {
             wallet::read_wallet()
         } else {
             None
         };
+        // A registry-only wallet has no account id: bind it to the signed-in
+        // TheButcherID account so its activity and balance share one ledger.
+        if let Some(id) = account
+            .as_ref()
+            .map(|p| p.id.trim())
+            .filter(|id| !id.is_empty())
+        {
+            if let Some(w) = wallet.as_mut() {
+                if w.account_id.trim().is_empty() {
+                    w.account_id = id.to_owned();
+                    if w.username.trim().is_empty() {
+                        w.username = account
+                            .as_ref()
+                            .map(|p| p.username.clone())
+                            .unwrap_or_default();
+                    }
+                }
+            }
+        }
         let bank = if bank_preview {
             wallet::preview_ledger(now_unix())
         } else if shot_mode || account_preview {
@@ -610,12 +651,15 @@ impl LauncherApp {
                 } else {
                     wallet::WalletSource::Registry
                 };
-                if ledger.apply_wallet(w, now_unix(), source) {
-                    let _ = ledger.save();
-                }
+                ledger.apply_wallet(w, now_unix(), source);
             }
+            let _ = ledger.save();
             ledger
         };
+        let initial_balance = wallet
+            .as_ref()
+            .map(|w| w.coins.max(0))
+            .unwrap_or(0) as f32;
 
         let mut app = Self {
             page,
@@ -703,7 +747,12 @@ impl LauncherApp {
             wallet_poll_at: Instant::now(),
             bank,
             bank_filter: BankFilter::All,
+            bank_filter_anim: 0.0,
+            bank_list_anim: 1.0,
             bank_scroll: 0.0,
+            bank_scroll_target: 0.0,
+            bank_balance_shown: if shot_mode { initial_balance } else { 0.0 },
+            bank_balance_pulse: 0.0,
             progress_state: ProgressState::Idle,
             progress_rx: None,
             progress_owner: String::new(),
@@ -850,6 +899,27 @@ impl LauncherApp {
     /// Replaces the current wallet snapshot and keeps the MiBucks ledger in
     /// sync, persisting new operations to mibucks_ledger.json.
     fn set_wallet(&mut self, fresh: Option<wallet::WalletInfo>, source: wallet::WalletSource) -> bool {
+        let mut fresh = fresh;
+        if let Some(id) = self
+            .account
+            .as_ref()
+            .map(|p| p.id.trim())
+            .filter(|id| !id.is_empty())
+        {
+            if let Some(w) = fresh.as_mut() {
+                if w.account_id.trim().is_empty() {
+                    w.account_id = id.to_owned();
+                    if w.username.trim().is_empty() {
+                        w.username = self
+                            .account
+                            .as_ref()
+                            .map(|p| p.username.clone())
+                            .unwrap_or_default();
+                    }
+                }
+            }
+        }
+        let old_coins = self.wallet.as_ref().map(|w| w.coins);
         self.wallet = fresh;
         if self.account_preview || self.screenshot.is_some() {
             return false;
@@ -857,8 +927,28 @@ impl LauncherApp {
         let Some(w) = self.wallet.clone() else {
             return false;
         };
-        if self.bank.apply_wallet(&w, now_unix(), source) {
+        let changed = self.bank.apply_wallet(&w, now_unix(), source);
+        let coins_changed = old_coins != Some(w.coins);
+        if changed {
             let _ = self.bank.save();
+            if coins_changed {
+                self.bank_list_anim = 0.0;
+                self.bank_balance_pulse = 1.0;
+            }
+        }
+        changed
+    }
+
+    /// Merges external MiBucks events (GRAM Tracker Block Blast rewards) into
+    /// the ledger and persists them.
+    fn merge_bank_events(&mut self, account_id: &str, events: Vec<wallet::LedgerEntry>) -> bool {
+        if self.account_preview || self.screenshot.is_some() || events.is_empty() {
+            return false;
+        }
+        let wallet = self.wallet.clone();
+        if self.bank.merge_events(account_id, wallet.as_ref(), events) {
+            let _ = self.bank.save();
+            self.bank_list_anim = 0.0;
             true
         } else {
             false
@@ -873,12 +963,12 @@ impl LauncherApp {
         self.page_dir = if page.index() > self.page.index() { 1.0 } else { -1.0 };
         self.page = page;
         self.page_anim = 0.0;
-        if page == Page::Account
+        if matches!(page, Page::Account | Page::MiBucks)
             && self.account.is_some()
             && self.sign_in.is_none()
             && !self.account_preview
         {
-            // Refresh name/@username/avatar and decide automatically what to sync.
+            // Refresh profile/card, progress and MiBucks activity from TheButcherID.
             self.start_progress_sync(ProgressOp::AutoLink, ctx);
         }
         ctx.request_repaint();
@@ -2079,17 +2169,28 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
         match result {
             Ok(outcome) => {
                 let mut save_error: Option<String> = None;
-                self.set_wallet(outcome.wallet.clone(), wallet::WalletSource::Cloud);
+                let ProgressOutcome {
+                    profile: incoming_profile,
+                    result: sync_result,
+                    synced_settings,
+                    wallet: fresh_wallet,
+                    wallet_source,
+                    gram_events,
+                } = outcome;
+                self.set_wallet(fresh_wallet, wallet_source);
+                self.merge_bank_events(&incoming_profile.id, gram_events);
                 if let Some(profile) = self.account.as_mut() {
-                    let changed = profile.access_token != outcome.profile.access_token
-                        || profile.refresh_token != outcome.profile.refresh_token
-                        || profile.access_expires_at != outcome.profile.access_expires_at
-                        || profile.name != outcome.profile.name
-                        || profile.username != outcome.profile.username
-                        || profile.email != outcome.profile.email
-                        || profile.avatar_gradient != outcome.profile.avatar_gradient
-                        || profile.linked_providers != outcome.profile.linked_providers;
-                    *profile = outcome.profile;
+                    let changed = profile.access_token != incoming_profile.access_token
+                        || profile.refresh_token != incoming_profile.refresh_token
+                        || profile.access_expires_at != incoming_profile.access_expires_at
+                        || profile.name != incoming_profile.name
+                        || profile.username != incoming_profile.username
+                        || profile.email != incoming_profile.email
+                        || profile.avatar_gradient != incoming_profile.avatar_gradient
+                        || profile.avatar_url != incoming_profile.avatar_url
+                        || profile.profile_card != incoming_profile.profile_card
+                        || profile.linked_providers != incoming_profile.linked_providers;
+                    *profile = incoming_profile;
                     if changed && !self.account_preview {
                         if let Err(err) = account::save_profile(profile) {
                             save_error = Some(format!(
@@ -2101,13 +2202,13 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
                 if let Some(err) = save_error {
                     self.toast(ToastKind::Error, err);
                 }
-                let succeeded = outcome.result.is_ok();
-                if let Some(synced) = outcome.synced_settings {
+                let succeeded = sync_result.is_ok();
+                if let Some(synced) = synced_settings {
                     if succeeded {
                         self.apply_cloud_settings(&synced);
                     }
                 }
-                match outcome.result {
+                match sync_result {
                     Ok(SyncResultKind::Uploaded { at }) => {
                         self.progress_state = ProgressState::Synced {
                             at,
@@ -2118,7 +2219,7 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
                             "Прогресс сохранён в аккаунт TheButcherID".to_owned(),
                         );
                     }
-                    Ok(SyncResultKind::Downloaded { at }) => {
+                    Ok(SyncResultKind::Downloaded { at, .. }) => {
                         self.progress_state = ProgressState::Synced {
                             at,
                             kind: SyncDisplay::Downloaded,
@@ -2287,6 +2388,16 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
 
         self.flash *= (-self.dt * 2.0).exp();
         self.launch_flash *= (-self.dt * 7.0).exp();
+
+        // Smooth MiBucks filter pill, list reveal and balance pulse.
+        let filter_target = self.bank_filter.index() as f32;
+        self.bank_filter_anim +=
+            (filter_target - self.bank_filter_anim) * (1.0 - (-self.dt * 14.0).exp());
+        if (filter_target - self.bank_filter_anim).abs() < 0.001 {
+            self.bank_filter_anim = filter_target;
+        }
+        self.bank_list_anim = (self.bank_list_anim + self.dt / 0.24).min(1.0);
+        self.bank_balance_pulse *= (-self.dt * 3.2).exp();
 
         if self.page_anim < 1.0 {
             self.page_anim = (self.page_anim + self.dt / PAGE_ANIM_SECS).min(1.0);
@@ -2636,7 +2747,7 @@ impl eframe::App for LauncherApp {
         let gained_focus = focused && !self.was_focused;
         self.was_focused = focused;
         if gained_focus
-            && self.page == Page::Account
+            && matches!(self.page, Page::Account | Page::MiBucks)
             && self.account.is_some()
             && self.sign_in.is_none()
             && !self.account_preview
@@ -2843,11 +2954,24 @@ fn run_progress_sync(
         }
     })();
 
+    let wallet_source = match &result {
+        Ok(SyncResultKind::Downloaded { at, updated_by }) => {
+            wallet::classify_cloud_update(updated_by, &profile.profile_card, *at)
+        }
+        _ => wallet::WalletSource::Registry,
+    };
+    let gram_events = if op == ProgressOp::AutoLink && result.is_ok() {
+        cloud::fetch_gram_blockblast_events(&mut profile)
+    } else {
+        Vec::new()
+    };
     Ok(ProgressOutcome {
         profile,
         result,
         synced_settings,
         wallet: wallet::read_wallet(),
+        wallet_source,
+        gram_events,
     })
 }
 
@@ -2869,6 +2993,7 @@ fn upload_local_progress(
                     wallet::invalidate_file();
                     Ok(SyncResultKind::Downloaded {
                         at: cloud::downloaded_at(&doc),
+                        updated_by: doc.updated_by.clone(),
                     })
                 }
                 None => Ok(SyncResultKind::Empty),
@@ -2878,8 +3003,8 @@ fn upload_local_progress(
 }
 
 /// Automatic two-way reconciliation used at sign-in, startup and whenever the
-/// Account page is opened. No user choice: content hashes detect equality and
-/// timestamps decide which side is newer.
+/// Account/MiBucks page is opened. No user choice: content hashes detect
+/// equality and timestamps decide which side is newer.
 fn auto_sync_cloud(
     profile: &mut AccountProfile,
     local_settings: &Settings,
@@ -2897,10 +3022,15 @@ fn auto_sync_cloud(
             if cloud_bytes == local_bytes {
                 SyncResultKind::InSync { at: cloud_ts }
             } else if cloud_ts > local_progress_ts {
-                // Cloud copy is newer (for example progress played on another PC).
+                // Cloud copy is newer (for example a GRAM Tracker reward or a
+                // TheButcherID card purchase on another device).
+                let updated_by = doc.updated_by.clone();
                 cloud::import_progress(&cloud_bytes)?;
                 wallet::invalidate_file();
-                SyncResultKind::Downloaded { at: cloud_ts }
+                SyncResultKind::Downloaded {
+                    at: cloud_ts,
+                    updated_by,
+                }
             } else {
                 // Local registry was modified later (game just finished here).
                 upload_local_progress(profile, &local_bytes, Some(doc.version))?
@@ -2908,10 +3038,13 @@ fn auto_sync_cloud(
         }
         (Some(doc), None) => {
             let cloud_bytes = cloud::progress_bytes(&doc.value)?;
+            let updated_by = doc.updated_by.clone();
+            let cloud_ts = cloud::downloaded_at(&doc);
             cloud::import_progress(&cloud_bytes)?;
             wallet::invalidate_file();
             SyncResultKind::Downloaded {
-                at: cloud::downloaded_at(&doc),
+                at: cloud_ts,
+                updated_by,
             }
         }
         (None, Some(local_bytes)) => upload_local_progress(profile, &local_bytes, Some(0))?,

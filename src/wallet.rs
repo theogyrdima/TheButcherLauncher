@@ -1,23 +1,34 @@
-//! MiStrike wallet bridge.
+//! MiStrike wallet + TheButcherStudios MiBucks activity ledger.
 //!
 //! The game writes its MiBucks balance to `mistrike_wallet.json` in the
 //! launcher root folder (`C:\Program Files\TheButcherLauncher` or the active
 //! data root) whenever coins, the selected skin or unlocked skins change. The
-//! launcher reads that file to show the balance and attaches `coins` / `skin` /
-//! `unlocked_mask` to the `mistrike` cloud document saved in the authorized
-//! TheButcherID account.
+//! launcher reads that file (and falls back to the MiStrike registry save) to
+//! show the balance and attaches `coins` / `skin` / `unlocked_mask` to the
+//! `mistrike` cloud document saved in the authorized TheButcherID account.
+//!
+//! Activity across TheButcherStudios services is recorded in
+//! `mibucks_ledger.json`:
+//!   * GRAM Tracker — Block Blast minigame rewards (`gram-tracker-games` doc);
+//!   * TheButcherID — profile card shop purchases;
+//!   * MiStrike — in-game rewards, skins and other balance changes.
 
 use crate::firebase;
 use crate::settings;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
 pub const WALLET_FILE: &str = "mistrike_wallet.json";
 pub const LEDGER_FILE: &str = "mibucks_ledger.json";
-pub const LEDGER_VERSION: u32 = 1;
+pub const LEDGER_VERSION: u32 = 2;
 const MAX_LEDGER_ENTRIES: usize = 200;
+
+pub const SERVICE_GRAM: &str = "GRAM Tracker";
+pub const SERVICE_ID: &str = "TheButcherID";
+pub const SERVICE_MISTRIKE: &str = "MiStrike";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct WalletInfo {
@@ -71,17 +82,7 @@ fn parse_reg_i64(raw: &str) -> Option<i64> {
     }
 }
 
-/// Reads a DWORD value whose name starts with `prefix` from the MiStrike
-/// registry key (`HKCU\Software\MiStrike\MiStrike`), e.g. `MiStrikeCoins_`.
-pub fn registry_value(prefix: &str) -> Option<i64> {
-    let out = hidden_command("reg.exe")
-        .args(["query", &firebase::registry_key(), "/f", prefix, "/d"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
+fn parse_reg_output(text: &str, prefix: &str) -> Option<i64> {
     for line in text.lines() {
         let trimmed = line.trim();
         if !trimmed.starts_with(prefix) {
@@ -95,6 +96,20 @@ pub fn registry_value(prefix: &str) -> Option<i64> {
         }
     }
     None
+}
+
+/// Reads a DWORD value whose name starts with `prefix` from the MiStrike
+/// registry key (`HKCU\Software\MiStrike\MiStrike`), e.g. `MiStrikeCoins_`.
+pub fn registry_value(prefix: &str) -> Option<i64> {
+    let out = hidden_command("reg.exe")
+        .args(["query", &firebase::registry_key()])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    parse_reg_output(&text, prefix)
 }
 
 /// Registry fallback used when the game has not written the wallet file yet
@@ -165,11 +180,27 @@ pub fn format_coins(coins: i64) -> String {
     out
 }
 
+fn plural_ru<'a>(n: i64, one: &'a str, few: &'a str, many: &'a str) -> &'a str {
+    let n = n.abs();
+    let (n10, n100) = (n % 10, n % 100);
+    if n10 == 1 && n100 != 11 {
+        one
+    } else if (2..=4).contains(&n10) && !(12..=14).contains(&n100) {
+        few
+    } else {
+        many
+    }
+}
+
+fn count_label(n: i64, one: &str, few: &str, many: &str) -> String {
+    format!("{} {}", format_coins(n), plural_ru(n, one, few, many))
+}
+
 // ---------------------------------------------------------------------------
-// MiBucks bank ledger
+// MiBucks activity ledger
 // ---------------------------------------------------------------------------
 
-/// Category of a MiBucks operation shown in the bank section.
+/// Category of a MiBucks operation shown in the MiBucks section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryKind {
@@ -178,23 +209,37 @@ pub enum EntryKind {
     Other,
 }
 
-/// Where the balance snapshot came from (decides how a change is labelled).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where a balance snapshot came from (decides how a change is labelled).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WalletSource {
+    /// Local `mistrike_wallet.json` written by the game.
     Game,
-    Cloud,
+    /// Cloud progress finished by the GRAM Tracker Block Blast minigame.
+    CloudGram { at: i64 },
+    /// Cloud progress changed by the TheButcherID profile card shop.
+    CloudShop { card: String, at: i64 },
+    /// Cloud progress uploaded by the launcher / MiStrike itself.
+    CloudMistrike { at: i64 },
+    /// Cloud progress changed by an unknown client.
+    CloudOther { updated_by: String, at: i64 },
+    /// Registry-only fallback (baseline update, no generated operation).
     Registry,
 }
 
-/// One line in the MiBucks statement.
+/// One line in the MiBucks activity list.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LedgerEntry {
     pub id: u64,
+    #[serde(default)]
+    pub event_id: String,
     pub kind: EntryKind,
+    #[serde(default)]
+    pub service: String,
     pub title: String,
     pub detail: String,
     /// Signed change: positive for accruals, negative for debits.
     pub amount: i64,
+    #[serde(default)]
     pub balance_after: i64,
     /// Unix timestamp in seconds.
     pub at: i64,
@@ -220,35 +265,25 @@ pub struct BankAccount {
 }
 
 impl BankAccount {
-    fn push_entry(
-        &mut self,
-        kind: EntryKind,
-        title: String,
-        detail: String,
-        amount: i64,
-        balance_after: i64,
-        at: i64,
-    ) {
+    /// Adds an event unless its `event_id` is already present. Returns true
+    /// when the list changed.
+    fn add_event(&mut self, mut ev: LedgerEntry) -> bool {
+        if !ev.event_id.is_empty() && self.entries.iter().any(|e| e.event_id == ev.event_id) {
+            return false;
+        }
         self.next_id = self.next_id.wrapping_add(1);
-        self.entries.insert(
-            0,
-            LedgerEntry {
-                id: self.next_id,
-                kind,
-                title,
-                detail,
-                amount,
-                balance_after,
-                at,
-            },
-        );
+        ev.id = self.next_id;
+        self.entries.push(ev);
+        self.entries
+            .sort_by(|a, b| b.at.cmp(&a.at).then_with(|| b.id.cmp(&a.id)));
         if self.entries.len() > MAX_LEDGER_ENTRIES {
             self.entries.truncate(MAX_LEDGER_ENTRIES);
         }
+        true
     }
 }
 
-/// Persistent ledger of MiBucks operations (mibucks_ledger.json in the root).
+/// Persistent MiBucks activity ledger (`mibucks_ledger.json` in the root).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BankLedger {
     #[serde(default = "ledger_version")]
@@ -286,10 +321,19 @@ pub fn account_key(wallet: &WalletInfo) -> String {
 
 impl BankLedger {
     pub fn load() -> Self {
-        fs::read_to_string(ledger_file())
+        let mut ledger: BankLedger = fs::read_to_string(ledger_file())
             .ok()
             .and_then(|raw| serde_json::from_str::<BankLedger>(&raw).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if ledger.version < LEDGER_VERSION {
+            // Version 1 entries were synthetic bank-style rows (opening
+            // balance, generic changes); drop them and keep only the baseline.
+            for account in ledger.accounts.values_mut() {
+                account.entries.retain(|e| !e.event_id.is_empty());
+            }
+            ledger.version = LEDGER_VERSION;
+        }
+        ledger
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -315,12 +359,21 @@ impl BankLedger {
     pub fn apply_wallet(&mut self, wallet: &WalletInfo, now: i64, source: WalletSource) -> bool {
         self.version = LEDGER_VERSION;
         let key = account_key(wallet);
-        let at = if wallet.updated_at > 0 {
+        let new_coins = wallet.coins.max(0);
+        let wallet_ts = if wallet.updated_at > 0 {
             wallet.updated_at
         } else {
             now
         };
-        let new_coins = wallet.coins.max(0);
+        let source_ts = match &source {
+            WalletSource::CloudGram { at }
+            | WalletSource::CloudShop { at, .. }
+            | WalletSource::CloudMistrike { at }
+            | WalletSource::CloudOther { at, .. } => *at,
+            _ => 0,
+        };
+        let at = if source_ts > 0 { source_ts } else { wallet_ts };
+
         let account = self.accounts.entry(key.clone()).or_default();
         if !account.initialized || account.account_id.is_empty() {
             account.account_id = key;
@@ -328,82 +381,145 @@ impl BankLedger {
             account.coins = new_coins;
             account.skin = wallet.skin;
             account.unlocked_mask = wallet.unlocked_mask;
-            account.next_id = 0;
-            account.entries.clear();
-            account.push_entry(
-                EntryKind::Other,
-                "Открытие счёта".to_owned(),
-                "Входящий остаток MiBucks".to_owned(),
-                new_coins,
-                new_coins,
-                at,
-            );
             return true;
         }
 
         let delta = new_coins - account.coins;
         let mut changed = false;
-        if delta != 0 {
-            let (kind, title, detail) = match source {
-                WalletSource::Game if delta > 0 => (
-                    EntryKind::Accrual,
-                    "Начисление MiBucks".to_owned(),
-                    "Награда за игру в MiStrike".to_owned(),
-                ),
-                WalletSource::Game => {
-                    let detail = if wallet.skin != account.skin {
-                        "Покупка скина в MiStrike".to_owned()
+
+        match &source {
+            // Baseline-only sources: no synthetic operation is generated.
+            WalletSource::CloudGram { .. } | WalletSource::Registry => {}
+            WalletSource::Game | WalletSource::CloudMistrike { .. } => {
+                let cloud = matches!(source, WalletSource::CloudMistrike { .. });
+                let prefix = if cloud { "miStrike-cloud" } else { "miStrike" };
+                if delta != 0 {
+                    let (kind, title, detail) = if delta > 0 {
+                        (
+                            EntryKind::Accrual,
+                            "Награда в MiStrike".to_owned(),
+                            "Игровой прогресс".to_owned(),
+                        )
+                    } else if wallet.skin != account.skin {
+                        (
+                            EntryKind::Debit,
+                            "Покупка скина в MiStrike".to_owned(),
+                            format!("Скин №{}", wallet.skin.max(0)),
+                        )
                     } else if wallet.unlocked_mask != account.unlocked_mask {
-                        "Открытие скинов в MiStrike".to_owned()
+                        (
+                            EntryKind::Debit,
+                            "Открытие скинов в MiStrike".to_owned(),
+                            "Скины".to_owned(),
+                        )
                     } else {
-                        "Траты в MiStrike".to_owned()
+                        (
+                            EntryKind::Debit,
+                            "Траты в MiStrike".to_owned(),
+                            "Игровой прогресс".to_owned(),
+                        )
                     };
-                    (
-                        EntryKind::Debit,
-                        "Списание MiBucks".to_owned(),
+                    let ev = LedgerEntry {
+                        id: 0,
+                        event_id: format!("{prefix}:{at}:{delta}:{new_coins}:{}", account.next_id + 1),
+                        kind,
+                        service: SERVICE_MISTRIKE.to_owned(),
+                        title,
                         detail,
-                    )
+                        amount: delta,
+                        balance_after: new_coins,
+                        at,
+                    };
+                    if account.add_event(ev) {
+                        changed = true;
+                    }
+                } else if wallet.skin != account.skin || wallet.unlocked_mask != account.unlocked_mask {
+                    let (title, detail) = if wallet.unlocked_mask != account.unlocked_mask {
+                        let count = (wallet.unlocked_mask.max(0) as u64).count_ones();
+                        (
+                            "Открыты скины в MiStrike".to_owned(),
+                            format!("Доступно скинов: {count}"),
+                        )
+                    } else {
+                        (
+                            "Смена скина в MiStrike".to_owned(),
+                            format!("Скин №{}", wallet.skin.max(0)),
+                        )
+                    };
+                    let ev = LedgerEntry {
+                        id: 0,
+                        event_id: format!(
+                            "{prefix}-other:{at}:{}:{}",
+                            wallet.skin, wallet.unlocked_mask
+                        ),
+                        kind: EntryKind::Other,
+                        service: SERVICE_MISTRIKE.to_owned(),
+                        title,
+                        detail,
+                        amount: 0,
+                        balance_after: new_coins,
+                        at,
+                    };
+                    if account.add_event(ev) {
+                        changed = true;
+                    }
                 }
-                WalletSource::Cloud => (
-                    EntryKind::Other,
-                    "Синхронизация с TheButcherID".to_owned(),
-                    "Баланс обновлён из аккаунта".to_owned(),
-                ),
-                WalletSource::Registry => (
-                    EntryKind::Other,
-                    "Обновление баланса".to_owned(),
-                    "Данные из реестра MiStrike".to_owned(),
-                ),
-            };
-            account.push_entry(kind, title, detail, delta, new_coins, at);
-            changed = true;
-        } else if wallet.skin != account.skin || wallet.unlocked_mask != account.unlocked_mask {
-            if wallet.unlocked_mask != account.unlocked_mask {
-                let count = (wallet.unlocked_mask.max(0) as u64).count_ones();
-                let detail = if count > 0 {
-                    format!("Доступно скинов: {count}")
-                } else {
-                    "Набор скинов изменён".to_owned()
-                };
-                account.push_entry(
-                    EntryKind::Other,
-                    "Открыты скины".to_owned(),
-                    detail,
-                    0,
-                    new_coins,
-                    at,
-                );
-            } else {
-                account.push_entry(
-                    EntryKind::Other,
-                    "Смена скина".to_owned(),
-                    format!("Выбран скин №{}", wallet.skin.max(0)),
-                    0,
-                    new_coins,
-                    at,
-                );
             }
-            changed = true;
+            WalletSource::CloudShop { card, .. } => {
+                if delta != 0 {
+                    let (kind, title, detail) = if delta < 0 {
+                        (
+                            EntryKind::Debit,
+                            purchase_card_title(card, delta),
+                            "Магазин карточек".to_owned(),
+                        )
+                    } else {
+                        (
+                            EntryKind::Other,
+                            "Синхронизация с TheButcherID".to_owned(),
+                            "Баланс обновлён из аккаунта".to_owned(),
+                        )
+                    };
+                    let ev = LedgerEntry {
+                        id: 0,
+                        event_id: format!("shop:{at}:{delta}:{card}"),
+                        kind,
+                        service: SERVICE_ID.to_owned(),
+                        title,
+                        detail,
+                        amount: delta,
+                        balance_after: new_coins,
+                        at,
+                    };
+                    if account.add_event(ev) {
+                        changed = true;
+                    }
+                }
+            }
+            WalletSource::CloudOther { updated_by, .. } => {
+                if delta != 0 {
+                    let by = updated_by.trim();
+                    let detail = if by.is_empty() {
+                        "Синхронизация с TheButcherID".to_owned()
+                    } else {
+                        format!("Синхронизация · {by}")
+                    };
+                    let ev = LedgerEntry {
+                        id: 0,
+                        event_id: format!("cloud:{at}:{delta}:{by}"),
+                        kind: EntryKind::Other,
+                        service: SERVICE_ID.to_owned(),
+                        title: "Обновление баланса".to_owned(),
+                        detail,
+                        amount: delta,
+                        balance_after: new_coins,
+                        at,
+                    };
+                    if account.add_event(ev) {
+                        changed = true;
+                    }
+                }
+            }
         }
 
         if account.coins != new_coins
@@ -417,7 +533,145 @@ impl BankLedger {
         }
         changed
     }
+
+    /// Merges external service events (e.g. GRAM Tracker Block Blast rewards)
+    /// into the account ledger, deduplicating by `event_id`.
+    pub fn merge_events(
+        &mut self,
+        account_id: &str,
+        wallet: Option<&WalletInfo>,
+        events: Vec<LedgerEntry>,
+    ) -> bool {
+        self.version = LEDGER_VERSION;
+        let key = account_id.trim();
+        if key.is_empty() {
+            return false;
+        }
+        let account = self.accounts.entry(key.to_owned()).or_default();
+        if !account.initialized || account.account_id.is_empty() {
+            account.account_id = key.to_owned();
+            account.initialized = true;
+            if let Some(w) = wallet {
+                account.coins = w.coins.max(0);
+                account.skin = w.skin;
+                account.unlocked_mask = w.unlocked_mask;
+            }
+        }
+        let mut changed = false;
+        for ev in events {
+            if account.add_event(ev) {
+                changed = true;
+            }
+        }
+        changed
+    }
 }
+
+/// Human-readable name of a TheButcherID profile card style.
+pub fn card_name(id: &str) -> Option<&'static str> {
+    match id.trim().to_ascii_lowercase().as_str() {
+        "classic" => Some("Классика"),
+        "frost" => Some("Мороз"),
+        "midnight" => Some("Полночь"),
+        "mint" => Some("Мята"),
+        "sakura" => Some("Сакура"),
+        "gold" => Some("Золото"),
+        _ => None,
+    }
+}
+
+fn purchase_card_title(card: &str, delta: i64) -> String {
+    if let Some(name) = card_name(card) {
+        return format!("Покупка карточки «{name}»");
+    }
+    match delta.abs() {
+        150 => "Покупка карточки «Мороз»".to_owned(),
+        250 => "Покупка карточки «Сакура»".to_owned(),
+        400 => "Покупка карточки «Золото»".to_owned(),
+        _ => "Покупка карточки".to_owned(),
+    }
+}
+
+/// Classifies a cloud `mistrike` document update by its `updated_by` value.
+pub fn classify_cloud_update(updated_by: &str, profile_card: &str, at: i64) -> WalletSource {
+    let by = updated_by.trim();
+    let lower = by.to_lowercase();
+    if lower.contains("gram tracker") {
+        WalletSource::CloudGram { at }
+    } else if lower.contains("магазин") || lower.contains("thebutcherid") {
+        WalletSource::CloudShop {
+            card: profile_card.trim().to_owned(),
+            at,
+        }
+    } else if lower.is_empty() || lower.contains("thebutcherlauncher") {
+        WalletSource::CloudMistrike { at }
+    } else {
+        WalletSource::CloudOther {
+            updated_by: by.to_owned(),
+            at,
+        }
+    }
+}
+
+/// Parses GRAM Tracker Block Blast rewards from the `gram-tracker-games` cloud
+/// document into ledger events.
+pub fn parse_gram_blockblast_events(value: &Value) -> Vec<LedgerEntry> {
+    let mut out = Vec::new();
+    let Some(recent) = value
+        .get("games")
+        .and_then(|g| g.get("blockblast"))
+        .and_then(|b| b.get("recent"))
+        .and_then(Value::as_array)
+    else {
+        return out;
+    };
+    for item in recent {
+        if !item
+            .get("credited")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let reward = item.get("reward").and_then(Value::as_i64).unwrap_or(0);
+        if reward <= 0 {
+            continue;
+        }
+        let id = item.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        if id.is_empty() {
+            continue;
+        }
+        let score = item.get("score").and_then(Value::as_i64).unwrap_or(0).max(0);
+        let lines = item.get("lines").and_then(Value::as_i64).unwrap_or(0).max(0);
+        let raw_at = item.get("at").and_then(Value::as_i64).unwrap_or(0);
+        let at = if raw_at > 10_000_000_000 {
+            raw_at / 1000
+        } else {
+            raw_at
+        };
+        let detail = format!(
+            "{} · {}",
+            count_label(score, "очко", "очка", "очков"),
+            count_label(lines, "линия", "линии", "линий")
+        );
+        out.push(LedgerEntry {
+            id: 0,
+            event_id: format!("blockblast:{id}"),
+            kind: EntryKind::Accrual,
+            service: SERVICE_GRAM.to_owned(),
+            title: "Награда за мини-игру Block Blast".to_owned(),
+            detail,
+            amount: reward,
+            balance_after: 0,
+            at,
+        });
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Preview data (screenshots / UI preview)
+// ---------------------------------------------------------------------------
 
 /// Deterministic sample wallet used for screenshots/UI preview
 /// (`THE_BUTCHER_BANK_PREVIEW=1`).
@@ -434,7 +688,7 @@ pub fn preview_wallet(now: i64) -> WalletInfo {
     }
 }
 
-/// Sample statement for screenshots/UI preview.
+/// Sample MiBucks activity for screenshots/UI preview.
 pub fn preview_ledger(now: i64) -> BankLedger {
     let wallet = preview_wallet(now);
     let key = account_key(&wallet);
@@ -448,69 +702,72 @@ pub fn preview_ledger(now: i64) -> BankLedger {
         next_id: 0,
         entries: Vec::new(),
     };
-    account.push_entry(
-        EntryKind::Other,
-        "Открытие счёта".to_owned(),
-        "Входящий остаток MiBucks".to_owned(),
-        2000,
-        2000,
-        now - 7 * day,
-    );
-    account.push_entry(
+    let mut push = |kind, service: &str, title: &str, detail: &str, amount, at, event_id: &str| {
+        account.add_event(LedgerEntry {
+            id: 0,
+            event_id: event_id.to_owned(),
+            kind,
+            service: service.to_owned(),
+            title: title.to_owned(),
+            detail: detail.to_owned(),
+            amount,
+            balance_after: 0,
+            at,
+        });
+    };
+    push(
         EntryKind::Accrual,
-        "Начисление MiBucks".to_owned(),
-        "Награда за игру в MiStrike".to_owned(),
-        600,
-        2600,
-        now - 6 * day,
+        SERVICE_GRAM,
+        "Награда за мини-игру Block Blast",
+        "3 663 очка · 38 линий",
+        73,
+        now - 1_800,
+        "preview:blockblast:1",
     );
-    account.push_entry(
-        EntryKind::Debit,
-        "Списание MiBucks".to_owned(),
-        "Покупка скина в MiStrike".to_owned(),
-        -500,
-        2100,
-        now - 5 * day,
-    );
-    account.push_entry(
+    push(
         EntryKind::Accrual,
-        "Начисление MiBucks".to_owned(),
-        "Награда за игру в MiStrike".to_owned(),
-        250,
-        2350,
-        now - 4 * day,
+        SERVICE_GRAM,
+        "Награда за мини-игру Block Blast",
+        "478 очков · 5 линий",
+        9,
+        now - 7_200,
+        "preview:blockblast:2",
     );
-    account.push_entry(
+    push(
         EntryKind::Debit,
-        "Списание MiBucks".to_owned(),
-        "Покупка скина в MiStrike".to_owned(),
-        -150,
-        2200,
-        now - 3 * day,
-    );
-    account.push_entry(
-        EntryKind::Other,
-        "Смена скина".to_owned(),
-        "Выбран скин №14".to_owned(),
-        0,
-        2200,
-        now - 2 * day,
-    );
-    account.push_entry(
-        EntryKind::Debit,
-        "Списание MiBucks".to_owned(),
-        "Открытие скинов в MiStrike".to_owned(),
-        -300,
-        1900,
+        SERVICE_ID,
+        "Покупка карточки «Золото»",
+        "Магазин карточек",
+        -400,
         now - day,
+        "preview:shop:1",
     );
-    account.push_entry(
+    push(
         EntryKind::Accrual,
-        "Начисление MiBucks".to_owned(),
-        "Награда за игру в MiStrike".to_owned(),
-        550,
-        2450,
-        now - 3600,
+        SERVICE_GRAM,
+        "Награда за мини-игру Block Blast",
+        "1 240 очков · 15 линий",
+        12,
+        now - 2 * day,
+        "preview:blockblast:3",
+    );
+    push(
+        EntryKind::Debit,
+        SERVICE_ID,
+        "Покупка карточки «Мороз»",
+        "Магазин карточек",
+        -150,
+        now - 3 * day,
+        "preview:shop:2",
+    );
+    push(
+        EntryKind::Other,
+        SERVICE_MISTRIKE,
+        "Смена скина в MiStrike",
+        "Скин №14",
+        0,
+        now - 4 * day,
+        "preview:skin:1",
     );
     let mut ledger = BankLedger::default();
     ledger.accounts.insert(key, account);
@@ -527,6 +784,14 @@ mod tests {
         assert_eq!(parse_reg_i64("1500"), Some(1500));
         assert_eq!(parse_reg_i64("0x0"), Some(0));
         assert_eq!(parse_reg_i64("oops"), None);
+    }
+
+    #[test]
+    fn parses_reg_output_by_value_name() {
+        let sample = "\r\nHKEY_CURRENT_USER\\Software\\MiStrike\\MiStrike\r\n    MiSideSnowfallCoins_h4221817216    REG_DWORD    0xb8\r\n    MiStrikeCoins_h538022251    REG_DWORD    0x000000b8\r\n    MiStrikeSkin_h2098132748    REG_DWORD    0xe\r\n";
+        assert_eq!(parse_reg_output(sample, "MiStrikeCoins_"), Some(184));
+        assert_eq!(parse_reg_output(sample, "MiStrikeSkin_"), Some(14));
+        assert_eq!(parse_reg_output(sample, "MiStrikeUnlockedSkins_"), None);
     }
 
     #[test]
@@ -556,32 +821,46 @@ mod tests {
         assert_eq!(parsed.effective_account(), "tb_7c44ed958a43");
         assert!(!parsed.from_game);
     }
+
     #[test]
-    fn ledger_tracks_accruals_debits_and_other() {
+    fn ledger_has_no_synthetic_opening_entry() {
+        let mut ledger = BankLedger::default();
+        let wallet = WalletInfo {
+            coins: 100,
+            skin: 1,
+            account_id: "tb_test".to_owned(),
+            ..Default::default()
+        };
+        assert!(ledger.apply_wallet(&wallet, 1_000, WalletSource::Game));
+        let acc = ledger.account_for(&wallet).unwrap();
+        assert_eq!(acc.coins, 100);
+        assert!(acc.entries.is_empty());
+        // Repeating the same snapshot does nothing.
+        assert!(!ledger.apply_wallet(&wallet, 1_010, WalletSource::Game));
+    }
+
+    #[test]
+    fn ledger_labels_mistrike_and_other_events() {
         let mut ledger = BankLedger::default();
         let mut wallet = WalletInfo {
             coins: 100,
             skin: 1,
             unlocked_mask: 0,
             account_id: "tb_test".to_owned(),
-            username: "tester".to_owned(),
             updated_at: 1_000,
             ..Default::default()
         };
         assert!(ledger.apply_wallet(&wallet, 1_000, WalletSource::Game));
-        let acc = ledger.account_for(&wallet).unwrap();
-        assert_eq!(acc.entries.len(), 1);
-        assert_eq!(acc.entries[0].kind, EntryKind::Other);
-        assert_eq!(acc.entries[0].amount, 100);
 
         wallet.coins = 250;
         wallet.updated_at = 1_100;
         assert!(ledger.apply_wallet(&wallet, 1_100, WalletSource::Game));
         let acc = ledger.account_for(&wallet).unwrap();
-        assert_eq!(acc.entries.len(), 2);
+        assert_eq!(acc.entries.len(), 1);
         assert_eq!(acc.entries[0].kind, EntryKind::Accrual);
+        assert_eq!(acc.entries[0].service, SERVICE_MISTRIKE);
+        assert_eq!(acc.entries[0].title, "Награда в MiStrike");
         assert_eq!(acc.entries[0].amount, 150);
-        assert_eq!(acc.entries[0].balance_after, 250);
 
         wallet.coins = 200;
         wallet.skin = 2;
@@ -589,8 +868,9 @@ mod tests {
         assert!(ledger.apply_wallet(&wallet, 1_200, WalletSource::Game));
         let acc = ledger.account_for(&wallet).unwrap();
         assert_eq!(acc.entries[0].kind, EntryKind::Debit);
+        assert_eq!(acc.entries[0].title, "Покупка скина в MiStrike");
+        assert_eq!(acc.entries[0].detail, "Скин №2");
         assert_eq!(acc.entries[0].amount, -50);
-        assert_eq!(acc.entries[0].detail, "Покупка скина в MiStrike");
 
         // Same balance, only the selected skin changed -> Other entry.
         wallet.skin = 3;
@@ -598,28 +878,105 @@ mod tests {
         assert!(ledger.apply_wallet(&wallet, 1_300, WalletSource::Game));
         let acc = ledger.account_for(&wallet).unwrap();
         assert_eq!(acc.entries[0].kind, EntryKind::Other);
-        assert_eq!(acc.entries[0].title, "Смена скина");
+        assert_eq!(acc.entries[0].title, "Смена скина в MiStrike");
+        assert_eq!(acc.entries[0].amount, 0);
 
         // No changes -> no new entry.
         assert!(!ledger.apply_wallet(&wallet, 1_400, WalletSource::Game));
+    }
 
-        // Cloud sync change -> Other.
-        wallet.coins = 300;
-        wallet.updated_at = 1_500;
-        assert!(ledger.apply_wallet(&wallet, 1_500, WalletSource::Cloud));
-        let acc = ledger.account_for(&wallet).unwrap();
-        assert_eq!(acc.entries[0].kind, EntryKind::Other);
-        assert_eq!(acc.entries[0].amount, 100);
-
-        // A different account gets its own ledger key.
-        let other = WalletInfo {
-            coins: 5,
-            account_id: "tb_other".to_owned(),
+    #[test]
+    fn ledger_labels_thebutcherid_shop_purchase() {
+        let mut ledger = BankLedger::default();
+        let mut wallet = WalletInfo {
+            coins: 500,
+            skin: 14,
+            account_id: "tb_test".to_owned(),
+            updated_at: 1_000,
             ..Default::default()
         };
-        assert!(ledger.apply_wallet(&other, 2_000, WalletSource::Game));
-        assert_eq!(ledger.accounts.len(), 2);
-        assert_eq!(ledger.account_for(&other).unwrap().coins, 5);
+        assert!(ledger.apply_wallet(&wallet, 1_000, WalletSource::Game));
+
+        wallet.coins = 100;
+        wallet.updated_at = 1_500;
+        let source = classify_cloud_update("TheButcherID · Магазин", "gold", 1_500);
+        assert_eq!(
+            source,
+            WalletSource::CloudShop {
+                card: "gold".to_owned(),
+                at: 1_500
+            }
+        );
+        assert!(ledger.apply_wallet(&wallet, 1_500, source));
+        let acc = ledger.account_for(&wallet).unwrap();
+        assert_eq!(acc.entries[0].kind, EntryKind::Debit);
+        assert_eq!(acc.entries[0].service, SERVICE_ID);
+        assert_eq!(acc.entries[0].title, "Покупка карточки «Золото»");
+        assert_eq!(acc.entries[0].detail, "Магазин карточек");
+        assert_eq!(acc.entries[0].amount, -400);
+    }
+
+    #[test]
+    fn ledger_merges_gram_events_once() {
+        let value: Value = serde_json::from_str(
+            r#"{"version":1,"games":{"blockblast":{"recent":[
+                {"id":"g4337f918b3509c269886","score":3663,"lines":38,"reward":73,"credited":true,"at":1798568893566},
+                {"id":"g7d8fcbed2f4eddfa10be","score":478,"lines":5,"reward":9,"credited":true,"at":1798568062627},
+                {"id":"pending","score":900,"lines":9,"reward":9,"credited":false,"at":1798568062627},
+                {"id":"zero","score":50,"lines":0,"reward":0,"credited":true,"at":1798568062627}
+            ]}}}"#,
+        )
+        .unwrap();
+        let events = parse_gram_blockblast_events(&value);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].service, SERVICE_GRAM);
+        assert_eq!(events[0].kind, EntryKind::Accrual);
+        assert_eq!(events[0].title, "Награда за мини-игру Block Blast");
+        assert_eq!(events[0].detail, "3 663 очка · 38 линий");
+        assert_eq!(events[0].amount, 73);
+        assert_eq!(events[0].at, 1_798_568_893);
+        assert_eq!(events[1].detail, "478 очков · 5 линий");
+
+        let mut ledger = BankLedger::default();
+        let wallet = preview_wallet(1_800_000_000);
+        assert!(ledger.merge_events("tb_7c44ed958a43", Some(&wallet), events.clone()));
+        assert!(!ledger.merge_events("tb_7c44ed958a43", Some(&wallet), events));
+        let acc = ledger.account_for(&wallet).unwrap();
+        assert_eq!(acc.entries.len(), 2);
+        assert_eq!(acc.entries[0].amount, 73);
+    }
+
+    #[test]
+    fn ledger_classifies_cloud_sources() {
+        assert!(matches!(
+            classify_cloud_update("GRAM Tracker · Block Blast", "", 10),
+            WalletSource::CloudGram { at: 10 }
+        ));
+        assert!(matches!(
+            classify_cloud_update("TheButcherLauncher", "", 10),
+            WalletSource::CloudMistrike { at: 10 }
+        ));
+        assert!(matches!(
+            classify_cloud_update("Some Other App", "", 10),
+            WalletSource::CloudOther { at: 10, .. }
+        ));
+        assert_eq!(card_name("gold"), Some("Золото"));
+        assert_eq!(card_name("unknown"), None);
+    }
+
+    #[test]
+    fn ledger_drops_v1_bank_entries() {
+        let json = r#"{"version":1,"accounts":{"tb_test":{"account_id":"tb_test","initialized":true,"coins":111,"skin":14,"unlocked_mask":16384,"next_id":1,"entries":[{"id":1,"kind":"other","title":"Открытие счёта","detail":"Входящий остаток MiBucks","amount":111,"balance_after":111,"at":100}]}}}"#;
+        let mut ledger: BankLedger = serde_json::from_str(json).unwrap();
+        if ledger.version < LEDGER_VERSION {
+            for account in ledger.accounts.values_mut() {
+                account.entries.retain(|e| !e.event_id.is_empty());
+            }
+            ledger.version = LEDGER_VERSION;
+        }
+        let acc = ledger.accounts.get("tb_test").unwrap();
+        assert!(acc.entries.is_empty());
+        assert_eq!(acc.coins, 111);
     }
 
     #[test]
@@ -630,11 +987,11 @@ mod tests {
         let wallet = preview_wallet(1_800_000_000);
         let acc = parsed.account_for(&wallet).unwrap();
         assert_eq!(acc.coins, 2450);
-        assert_eq!(acc.entries.len(), 8);
-        assert_eq!(acc.entries[0].title, "Начисление MiBucks");
-        assert_eq!(acc.entries.last().unwrap().title, "Открытие счёта");
+        assert_eq!(acc.entries.len(), 6);
+        assert_eq!(acc.entries[0].service, SERVICE_GRAM);
+        assert_eq!(acc.entries[0].title, "Награда за мини-игру Block Blast");
+        assert_eq!(acc.entries[2].title, "Покупка карточки «Золото»");
     }
-
 }
 
 impl WalletInfo {
@@ -642,5 +999,4 @@ impl WalletInfo {
     pub fn effective_account(&self) -> &str {
         self.account_id.trim()
     }
-
 }

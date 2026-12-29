@@ -20,8 +20,6 @@ pub const SURFACE_3: Color32 = Color32::from_rgb(37, 37, 41);
 pub const INPUT_BG: Color32 = Color32::from_rgb(12, 12, 14);
 /// Shared near-black fill of every window/card across Settings, Help, Account.
 pub const CARD: Color32 = Color32::from_rgb(15, 15, 17);
-/// Dark label/icon colour on solid white buttons and active pills.
-pub const INK_DARK: Color32 = Color32::from_rgb(15, 15, 17);
 
 // Accent of the selected game (MiStrike) — raspberry #BD1252.
 pub const GAME_ACCENT: Color32 = Color32::from_rgb(0xBD, 0x12, 0x52);

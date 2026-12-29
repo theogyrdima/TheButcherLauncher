@@ -188,6 +188,9 @@ pub struct AccountProfile {
     /// Sign-in providers linked to the TheButcherID account ("google", "telegram").
     #[serde(default)]
     pub linked_providers: Vec<String>,
+    /// Active TheButcherID profile card style id ("classic", "gold", ...).
+    #[serde(default)]
+    pub profile_card: String,
 }
 
 impl AccountProfile {
@@ -328,6 +331,7 @@ impl AccountProfile {
             refresh_token: String::new(),
             access_expires_at: 0,
             linked_providers: Vec::new(),
+            profile_card: String::new(),
         }
     }
 
@@ -351,6 +355,7 @@ impl AccountProfile {
             refresh_token: String::new(),
             access_expires_at: 0,
             linked_providers: Vec::new(),
+            profile_card: String::new(),
         }
     }
 
@@ -375,6 +380,7 @@ impl AccountProfile {
             refresh_token: String::new(),
             access_expires_at: 0,
             linked_providers: vec!["google".to_owned(), "telegram".to_owned()],
+            profile_card: "gold".to_owned(),
         }
     }
 }
@@ -871,6 +877,12 @@ fn complete_thebutcherid(
         .unwrap_or("")
         .trim()
         .to_owned();
+    let profile_card = account
+        .get("profile_card")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_owned();
     let now = unix_now();
     Ok(AccountProfile {
         provider: Provider::TheButcherId,
@@ -891,6 +903,7 @@ fn complete_thebutcherid(
         refresh_token: refresh_token.to_owned(),
         access_expires_at: now + expires_in - 60,
         linked_providers,
+        profile_card,
     })
 }
 
@@ -1165,6 +1178,7 @@ fn parse_google_profile(user: &serde_json::Value) -> Result<AccountProfile, Stri
         refresh_token: String::new(),
         access_expires_at: 0,
         linked_providers: Vec::new(),
+        profile_card: String::new(),
     })
 }
 
@@ -1357,6 +1371,7 @@ fn profile_from_telegram_claims(claims: &serde_json::Value) -> Result<AccountPro
         refresh_token: String::new(),
         access_expires_at: 0,
         linked_providers: Vec::new(),
+        profile_card: String::new(),
     })
 }
 

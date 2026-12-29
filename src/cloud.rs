@@ -21,6 +21,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const PROGRESS_KEY: &str = "mistrike";
 pub const SETTINGS_KEY: &str = "launcher.settings";
+pub const GRAM_GAMES_KEY: &str = "gram-tracker-games";
 pub const DEVICE_NAME: &str = "TheButcherLauncher";
 
 fn unix_now() -> i64 {
@@ -196,6 +197,9 @@ pub fn apply_account_payload(profile: &mut AccountProfile, account: &Value) {
     if let Some(created_at) = account.get("created_at").and_then(Value::as_str) {
         profile.thebutcher_created_at = created_at.trim().to_owned();
     }
+    if let Some(card) = account.get("profile_card").and_then(Value::as_str) {
+        profile.profile_card = card.trim().to_owned();
+    }
     if let Some(providers) = account.get("providers").and_then(Value::as_array) {
         profile.linked_providers = providers
             .iter()
@@ -286,6 +290,7 @@ pub struct CloudDoc {
     pub value: Value,
     pub version: i64,
     pub updated_at: String,
+    pub updated_by: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -309,9 +314,26 @@ pub fn download_doc(
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_owned(),
+            updated_by: value
+                .get("updated_by")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
         })),
         404 => Ok(None),
         _ => Err(api_error_text(&value, status)),
+    }
+}
+
+/// Downloads the GRAM Tracker Block Blast rewards (`gram-tracker-games` cloud
+/// document) and converts them into MiBucks ledger events. Best-effort: network
+/// or auth errors return an empty list.
+pub fn fetch_gram_blockblast_events(
+    profile: &mut AccountProfile,
+) -> Vec<crate::wallet::LedgerEntry> {
+    match download_doc(profile, GRAM_GAMES_KEY) {
+        Ok(Some(doc)) => crate::wallet::parse_gram_blockblast_events(&doc.value),
+        _ => Vec::new(),
     }
 }
 
