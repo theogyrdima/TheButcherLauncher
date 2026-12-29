@@ -407,6 +407,10 @@ pub struct LauncherApp {
     pub avatar_request_url: String,
     pub avatar_rx: Option<Receiver<Result<AvatarImage, String>>>,
     pub logout_confirm_open: bool,
+    #[cfg(windows)]
+    pub profile_webview: Option<crate::profile_webview::ProfileWebView>,
+    #[cfg(windows)]
+    pub profile_webview_failed: bool,
 }
 
 impl LauncherApp {
@@ -595,6 +599,10 @@ impl LauncherApp {
             avatar_request_url: String::new(),
             avatar_rx: None,
             logout_confirm_open: false,
+            #[cfg(windows)]
+            profile_webview: None,
+            #[cfg(windows)]
+            profile_webview_failed: false,
 
             screenshot: opts.screenshot.map(|path| ScreenshotJob {
                 path,
@@ -2043,6 +2051,90 @@ $s.Save()
         }
     }
 
+    #[cfg(windows)]
+    fn pump_profile_webview(&mut self, ctx: &Context) {
+        let events = self
+            .profile_webview
+            .as_mut()
+            .map(|webview| webview.take_events())
+            .unwrap_or_default();
+        for event in events {
+            match event.as_str() {
+                "edit" => self.open_profile_editor(),
+                "logout" => {
+                    self.logout_confirm_open = true;
+                    ctx.request_repaint();
+                }
+                other => {
+                    if let Some(key) = other.strip_prefix("key:") {
+                        self.handle_profile_webview_key(key, ctx);
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    fn handle_profile_webview_key(&mut self, key: &str, ctx: &Context) {
+        let hotkeys = self.settings.hotkeys.clone();
+        let pressed = |binding: &str| binding.eq_ignore_ascii_case(key);
+        if pressed(&hotkeys.home) {
+            self.navigate_to(Page::Home, ctx, None);
+        } else if pressed(&hotkeys.settings) {
+            self.navigate_to(Page::Settings, ctx, None);
+        } else if pressed(&hotkeys.help) || pressed(&hotkeys.help_alt) {
+            self.navigate_to(Page::Help, ctx, None);
+        } else if pressed(&hotkeys.account) {
+            self.navigate_to(Page::Account, ctx, None);
+        } else if pressed(&hotkeys.back) && self.page != Page::Home {
+            self.navigate_to(Page::Home, ctx, None);
+        }
+    }
+
+    /// Place the embedded TheButcherID card over the Account profile card
+    /// while the signed-in Account page is settled; hide it otherwise.
+    #[cfg(windows)]
+    fn sync_profile_webview(&mut self, ctx: &Context, frame: &eframe::Frame) {
+        let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let show = self.page == Page::Account
+            && self.page_anim >= 0.999
+            && self.sign_in.is_none()
+            && !self.logout_confirm_open
+            && !self.game_menu_open
+            && !minimized
+            && self.screenshot.is_none();
+        // The WebView2 child is created lazily the first time the signed-in
+        // Account card is actually shown, so Home/other pages start faster
+        // and don't keep a browser engine alive in the background.
+        if show
+            && self.account.is_some()
+            && self.profile_webview.is_none()
+            && !self.profile_webview_failed
+            && std::env::var_os("THE_BUTCHER_DISABLE_WEBVIEW").is_none()
+        {
+            match crate::profile_webview::ProfileWebView::create(frame, ctx) {
+                Some(webview) => self.profile_webview = Some(webview),
+                None => self.profile_webview_failed = true,
+            }
+        }
+        let Some(webview) = self.profile_webview.as_mut() else {
+            return;
+        };
+        let target = if show {
+            self.account.as_ref().map(|profile| {
+                let card = views::account::card_rects_for(main_area()).0;
+                let rect = card.expand2(vec2(
+                    crate::profile_webview::MARGIN_X,
+                    crate::profile_webview::MARGIN_Y,
+                ));
+                (rect, crate::profile_webview::profile_payload(profile))
+            })
+        } else {
+            None
+        };
+        webview.sync(ctx, target);
+    }
+
     fn handle_hotkeys(&mut self, ctx: &Context) {
         if self.screenshot.is_some() {
             return;
@@ -2192,7 +2284,7 @@ impl eframe::App for LauncherApp {
         [0.0, 0.0, 0.0, 0.0]
     }
 
-    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         let now = Instant::now();
         self.dt = now
             .duration_since(self.last_frame)
@@ -2221,6 +2313,8 @@ impl eframe::App for LauncherApp {
         self.poll_account(ctx);
         self.poll_progress();
         self.poll_avatar(ctx);
+        #[cfg(windows)]
+        self.pump_profile_webview(ctx);
 
         // Returning from the browser after editing the profile on TheButcherID:
         // refresh avatar/name/@username and reconcile the cloud automatically.
@@ -2368,6 +2462,8 @@ impl eframe::App for LauncherApp {
 
         self.autosave();
         self.handle_screenshot(ctx);
+        #[cfg(windows)]
+        self.sync_profile_webview(ctx, frame);
 
         let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
         if minimized {

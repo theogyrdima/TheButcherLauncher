@@ -424,7 +424,7 @@ fn waiting_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) 
 // Card 1: signed in profile
 // ---------------------------------------------------------------------------
 
-fn format_profile_date(profile: &AccountProfile) -> String {
+pub(crate) fn format_profile_date(profile: &AccountProfile) -> String {
     use chrono::Datelike;
     const MONTHS: [&str; 12] = [
         "января", "февраля", "марта", "апреля", "мая", "июня",

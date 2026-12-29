@@ -1,4 +1,5 @@
 /target/
+/TheButcherLauncher.exe.WebView2/
 /shots/
 /TheButcherLauncher.old.exe
 *.log

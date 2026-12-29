@@ -11,6 +11,8 @@ mod fx;
 mod game_backup;
 mod game_update;
 mod icons;
+#[cfg(windows)]
+mod profile_webview;
 mod settings;
 mod snow;
 mod theme;
