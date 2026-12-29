@@ -198,7 +198,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         &p,
         Pos2::new(lx, c4.top() + 43.0),
         Align2::LEFT_TOP,
-        "Снегопад и гирлянда на главной странице — всегда включены до конца зимы.",
+        "Снег идёт с 1 ноября по 31 января включительно, гирлянда — всегда.",
         text(11.5),
         Color32::from_rgb(160, 161, 167),
         0.05,
@@ -211,7 +211,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         &p,
         Pos2::new(lx + 15.0, cy - 0.5),
         Align2::LEFT_CENTER,
-        "Работает всю зиму",
+        "Снег до 31 января включительно",
         medium(11.3),
         Color32::from_rgb(222, 222, 226),
         0.1,
@@ -273,6 +273,19 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
     if reset.clicked() {
         let pos = reset.interact_pointer_pos();
         app.reset_settings(&ctx, pos);
+    }
+
+    let shortcut_rect = Rect::from_min_size(
+        Pos2::new(footer.right() + 10.0, footer.top()),
+        vec2(272.0, 34.0),
+    );
+    let add_desktop = Button::new("add_launcher_desktop_shortcut", "Добавить на рабочий стол")
+        .icon(Icon::Monitor)
+        .variant(widgets::ButtonVariant::Secondary)
+        .font_size(13.4)
+        .show(ui, shortcut_rect, app.time);
+    if add_desktop.clicked() {
+        app.create_launcher_desktop_shortcut(&ctx);
     }
 
     let (dot_color, save_label, text_color) = if app.save_error.is_some() {

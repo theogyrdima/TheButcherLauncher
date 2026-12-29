@@ -48,6 +48,7 @@ ORDER = [
     "arrow_down_left",
     "arrow_up_right",
     "chart",
+    "monitor",
 ]
 
 CHROME_CANDIDATES = [

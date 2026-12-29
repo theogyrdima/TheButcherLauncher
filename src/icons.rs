@@ -41,9 +41,10 @@ pub enum Icon {
     ArrowDownLeft,
     ArrowUpRight,
     Chart,
+    Monitor,
 }
 
-const ICON_COUNT: usize = 31;
+const ICON_COUNT: usize = 32;
 const CELL_PX: f32 = 64.0;
 
 thread_local! {
@@ -84,6 +85,7 @@ fn icon_index(icon: Icon) -> usize {
         Icon::ArrowDownLeft => 28,
         Icon::ArrowUpRight => 29,
         Icon::Chart => 30,
+        Icon::Monitor => 31,
     }
 }
 

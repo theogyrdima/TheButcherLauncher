@@ -1516,6 +1516,79 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
         ctx.request_repaint();
     }
 
+    /// Creates a desktop shortcut pointing to the launcher executable itself
+    /// (`TheButcherLauncher.lnk`), requested from Settings.
+    pub fn create_launcher_desktop_shortcut(&mut self, ctx: &Context) {
+        if self.screenshot.is_some() {
+            return;
+        }
+        let target = match std::env::current_exe() {
+            Ok(path) => path.display().to_string(),
+            Err(e) => {
+                self.toast(
+                    ToastKind::Error,
+                    format!("Не удалось определить путь лаунчера: {e}"),
+                );
+                ctx.request_repaint();
+                return;
+            }
+        };
+        let script = r#"
+$ErrorActionPreference = 'Stop'
+$target = $env:THE_BUTCHER_SHORTCUT_TARGET
+$desktop = $env:THE_BUTCHER_DESKTOP_DIR
+if ([string]::IsNullOrWhiteSpace($desktop)) { $desktop = [Environment]::GetFolderPath('Desktop') }
+$lnk = Join-Path $desktop 'TheButcherLauncher.lnk'
+$ws = New-Object -ComObject WScript.Shell
+$s = $ws.CreateShortcut($lnk)
+$s.TargetPath = $target
+$s.WorkingDirectory = Split-Path $target
+$s.IconLocation = $target + ',0'
+$s.Description = 'TheButcherLauncher'
+$s.Save()
+"#;
+        let mut cmd = Command::new("powershell");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
+        .env("THE_BUTCHER_SHORTCUT_TARGET", &target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+        if let Ok(desktop_dir) = std::env::var("THE_BUTCHER_DESKTOP_DIR") {
+            cmd.env("THE_BUTCHER_DESKTOP_DIR", desktop_dir);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        match cmd.spawn() {
+            Ok(mut child) => {
+                let (tx, rx) = mpsc::channel();
+                self.shortcut_rx = Some(rx);
+                self.shortcut_done_toast =
+                    "Ярлык TheButcherLauncher добавлен на рабочий стол".to_owned();
+                std::thread::spawn(move || {
+                    let res = match child.wait() {
+                        Ok(st) if st.success() => Ok(()),
+                        Ok(st) => Err(format!("код {}", st.code().unwrap_or(-1))),
+                        Err(e) => Err(e.to_string()),
+                    };
+                    let _ = tx.send(res);
+                });
+                self.toast(ToastKind::Info, "Создаю ярлык…".to_owned());
+            }
+            Err(e) => self.toast(ToastKind::Error, format!("Не удалось создать ярлык: {e}")),
+        }
+        ctx.request_repaint();
+    }
+
     pub fn check_updates(&mut self, ctx: &Context) {
         self.close_game_menu();
         self.request_update_check(ctx, UpdateCheckKind::Manual);
