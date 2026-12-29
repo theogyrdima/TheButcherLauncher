@@ -3,8 +3,9 @@
 //! The card is the real HTML/CSS/JS from the TheButcherID site (`.id-hero`
 //! markup, gradient, decorative circles, 3D tilt, glare and shimmer), rendered
 //! by WebView2 in a transparent child window on top of the launcher's Account
-//! card rectangle. Native egui painting is kept as a fallback when WebView2 is
-//! not available (and for the offscreen `--screenshot` harness).
+//! card rectangle. The logout confirmation is part of the same HTML page. If
+//! WebView2 is unavailable the Account page shows a short notice instead of
+//! painting any legacy card.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -20,6 +21,11 @@ use wry::{Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
 pub const MARGIN_X: f32 = 32.0;
 pub const MARGIN_Y: f32 = 24.0;
 
+/// True when the embedded card is disabled via `THE_BUTCHER_DISABLE_WEBVIEW`.
+pub fn disabled_by_env() -> bool {
+    std::env::var_os("THE_BUTCHER_DISABLE_WEBVIEW").is_some()
+}
+
 pub struct ProfileWebView {
     webview: WebView,
     inbox: Arc<Mutex<Vec<String>>>,
@@ -34,7 +40,7 @@ pub struct ProfileWebView {
 
 impl ProfileWebView {
     /// Create the hidden WebView2 child. Returns `None` if WebView2 is not
-    /// installed or creation fails; the caller falls back to the painted card.
+    /// installed or creation fails; the caller shows a short notice.
     pub fn create<W: HasWindowHandle>(window: &W, egui_ctx: &egui::Context) -> Option<Self> {
         let inbox: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let ipc_inbox = Arc::clone(&inbox);
@@ -169,7 +175,7 @@ impl ProfileWebView {
 }
 
 /// JSON consumed by `window.__tbSetProfile` in `assets/profile_card.html`.
-pub fn profile_payload(profile: &crate::account::AccountProfile) -> String {
+pub fn profile_payload(profile: &crate::account::AccountProfile, confirm_preview: bool) -> String {
     let raw_avatar = profile.avatar_url.trim();
     let avatar_url = if raw_avatar.starts_with('/') {
         format!("{}{}", crate::account::thebutcherid_base_url(), raw_avatar)
@@ -184,6 +190,7 @@ pub fn profile_payload(profile: &crate::account::AccountProfile) -> String {
         "avatar_url": avatar_url,
         "avatar_gradient": profile.avatar_gradient_index(),
         "created_display": crate::views::account::format_profile_date(profile),
+        "confirm_preview": confirm_preview,
     })
     .to_string()
 }
@@ -252,7 +259,7 @@ mod tests {
     #[test]
     fn profile_payload_and_html_match_site_card() {
         let profile = crate::account::AccountProfile::preview_thebutcher();
-        let payload = profile_payload(&profile);
+        let payload = profile_payload(&profile, false);
         let value: serde_json::Value = serde_json::from_str(&payload).unwrap();
         assert_eq!(value["name"], "Дмитрий Волков");
         assert_eq!(value["handle"], "@butcher");
@@ -265,6 +272,8 @@ mod tests {
         assert!(html.contains("class=\"id-hero\""));
         assert!(html.contains("id-hero-glare"));
         assert!(html.contains("id-hero-sheen"));
+        assert!(html.contains("id=\"confirm\""));
+        assert!(html.contains("logout_confirm"));
         assert!(html.contains("data:font/woff2;base64,"));
         assert!(!html.contains("__FONT_FACES__"));
     }

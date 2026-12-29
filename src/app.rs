@@ -295,14 +295,6 @@ pub struct ProgressOutcome {
     pub synced_settings: Option<cloud::SyncedSettings>,
 }
 
-/// Decoded remote avatar image fetched in a background thread.
-pub struct AvatarImage {
-    pub url: String,
-    pub width: usize,
-    pub height: usize,
-    pub rgba: Vec<u8>,
-}
-
 pub struct LauncherApp {
     // Navigation
     pub page: Page,
@@ -366,7 +358,6 @@ pub struct LauncherApp {
     pub window_tex: egui::TextureHandle,
     pub sidebar_glass_tex: egui::TextureHandle,
     pub menu_glass_tex: egui::TextureHandle,
-    pub profile_card_tex: egui::TextureHandle,
 
     // Snow settling on interface panels (sweepable with the cursor)
     pub snow: snow::SnowSystem,
@@ -401,12 +392,6 @@ pub struct LauncherApp {
     pub progress_rx: Option<Receiver<Result<ProgressOutcome, String>>>,
     pub progress_owner: String,
     pub was_focused: bool,
-    pub avatar_tex: Option<egui::TextureHandle>,
-    pub avatar_tex_url: String,
-    pub avatar_tex_aspect: f32,
-    pub avatar_request_url: String,
-    pub avatar_rx: Option<Receiver<Result<AvatarImage, String>>>,
-    pub logout_confirm_open: bool,
     #[cfg(windows)]
     pub profile_webview: Option<crate::profile_webview::ProfileWebView>,
     #[cfg(windows)]
@@ -507,11 +492,6 @@ impl LauncherApp {
             "menu-glass",
             include_bytes!("../assets/menu_glass.png"),
         );
-        let profile_card_tex = load_texture(
-            &cc.egui_ctx,
-            "profile-card",
-            include_bytes!("../assets/profile_card_bg.png"),
-        );
 
         let mut app = Self {
             page,
@@ -564,7 +544,6 @@ impl LauncherApp {
             window_tex,
             sidebar_glass_tex,
             menu_glass_tex,
-            profile_card_tex,
             snow: snow::SnowSystem::new(),
 
             game_menu_open: false,
@@ -593,12 +572,6 @@ impl LauncherApp {
             progress_rx: None,
             progress_owner: String::new(),
             was_focused: false,
-            avatar_tex: None,
-            avatar_tex_url: String::new(),
-            avatar_tex_aspect: 1.0,
-            avatar_request_url: String::new(),
-            avatar_rx: None,
-            logout_confirm_open: false,
             #[cfg(windows)]
             profile_webview: None,
             #[cfg(windows)]
@@ -671,9 +644,6 @@ impl LauncherApp {
         if std::env::var_os("THE_BUTCHER_FX_PREVIEW").is_some() {
             let c = hero_primary_button_rect().center();
             app.spawn_launch_effect(c);
-        }
-        if std::env::var_os("THE_BUTCHER_LOGOUT_PREVIEW").is_some() {
-            app.logout_confirm_open = true;
         }
         // Pull the fresh TheButcherID profile (name, @username, avatar) and
         // automatically reconcile cloud/local progress and settings on startup.
@@ -1590,7 +1560,6 @@ $s.Save()
                 self.account = Some(profile);
                 self.account_error = None;
                 self.account_setup_saved = false;
-                self.logout_confirm_open = false;
                 self.progress_state = ProgressState::Idle;
                 self.progress_rx = None;
                 self.progress_owner.clear();
@@ -1678,7 +1647,6 @@ $s.Save()
         self.account = None;
         self.account_error = None;
         self.account_setup_saved = false;
-        self.logout_confirm_open = false;
         self.progress_state = ProgressState::Idle;
         self.progress_rx = None;
         self.progress_owner.clear();
@@ -1812,78 +1780,6 @@ $s.Save()
             Err(err) => {
                 self.progress_state = ProgressState::Error(err.clone());
                 self.toast(ToastKind::Error, err);
-            }
-        }
-    }
-
-    /// Loads the TheButcherID avatar photo (e.g. Telegram profile picture) in
-    /// the background; falls back to the gradient + initials while loading or
-    /// when the account has no photo.
-    fn poll_avatar(&mut self, ctx: &Context) {
-        let received = self.avatar_rx.as_ref().and_then(|rx| match rx.try_recv() {
-            Ok(value) => Some(value),
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                Some(Err("Загрузка аватара прервалась.".to_owned()))
-            }
-        });
-        if let Some(result) = received {
-            self.avatar_rx = None;
-            if let Ok(image) = result {
-                let desired = self
-                    .account
-                    .as_ref()
-                    .map(|p| p.avatar_url.trim().to_owned())
-                    .unwrap_or_default();
-                if !desired.is_empty() && image.url == desired {
-                    let color_image = egui::ColorImage::from_rgba_unmultiplied(
-                        [image.width, image.height],
-                        &image.rgba,
-                    );
-                    let texture = ctx.load_texture(
-                        format!("account-avatar:{}", image.url),
-                        color_image,
-                        egui::TextureOptions::LINEAR,
-                    );
-                    self.avatar_tex_aspect = if image.height > 0 {
-                        image.width as f32 / image.height as f32
-                    } else {
-                        1.0
-                    };
-                    self.avatar_tex = Some(texture);
-                    self.avatar_tex_url = image.url;
-                }
-            }
-        }
-
-        let desired = self
-            .account
-            .as_ref()
-            .map(|p| p.avatar_url.trim().to_owned())
-            .unwrap_or_default();
-        if desired.is_empty() {
-            self.avatar_tex = None;
-            self.avatar_tex_url.clear();
-            self.avatar_tex_aspect = 1.0;
-            self.avatar_request_url.clear();
-            self.avatar_rx = None;
-            return;
-        }
-        if self.avatar_tex_url != desired {
-            if !self.avatar_tex_url.is_empty() {
-                self.avatar_tex = None;
-                self.avatar_tex_url.clear();
-                self.avatar_tex_aspect = 1.0;
-            }
-            if self.avatar_request_url != desired {
-                self.avatar_request_url = desired.clone();
-                let (tx, rx) = mpsc::channel();
-                self.avatar_rx = Some(rx);
-                let ctx_bg = ctx.clone();
-                std::thread::spawn(move || {
-                    let _ = tx.send(fetch_avatar_image(&desired));
-                    ctx_bg.request_repaint();
-                });
             }
         }
     }
@@ -2061,8 +1957,8 @@ $s.Save()
         for event in events {
             match event.as_str() {
                 "edit" => self.open_profile_editor(),
-                "logout" => {
-                    self.logout_confirm_open = true;
+                "logout_confirm" => {
+                    self.sign_out_account();
                     ctx.request_repaint();
                 }
                 other => {
@@ -2099,7 +1995,6 @@ $s.Save()
         let show = self.page == Page::Account
             && self.page_anim >= 0.999
             && self.sign_in.is_none()
-            && !self.logout_confirm_open
             && !self.game_menu_open
             && !minimized
             && self.screenshot.is_none();
@@ -2110,7 +2005,7 @@ $s.Save()
             && self.account.is_some()
             && self.profile_webview.is_none()
             && !self.profile_webview_failed
-            && std::env::var_os("THE_BUTCHER_DISABLE_WEBVIEW").is_none()
+            && !crate::profile_webview::disabled_by_env()
         {
             match crate::profile_webview::ProfileWebView::create(frame, ctx) {
                 Some(webview) => self.profile_webview = Some(webview),
@@ -2127,7 +2022,12 @@ $s.Save()
                     crate::profile_webview::MARGIN_X,
                     crate::profile_webview::MARGIN_Y,
                 ));
-                (rect, crate::profile_webview::profile_payload(profile))
+                let confirm_preview =
+                    std::env::var_os("THE_BUTCHER_LOGOUT_PREVIEW").is_some();
+                (
+                    rect,
+                    crate::profile_webview::profile_payload(profile, confirm_preview),
+                )
             })
         } else {
             None
@@ -2172,14 +2072,6 @@ $s.Save()
                 );
             }
             ctx.request_repaint();
-            return;
-        }
-        // Logout confirmation dialog is modal: Esc closes it.
-        if self.logout_confirm_open {
-            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                self.logout_confirm_open = false;
-                ctx.request_repaint();
-            }
             return;
         }
         // The game menu popup is modal: Esc closes it, clicks are handled by the menu.
@@ -2312,7 +2204,6 @@ impl eframe::App for LauncherApp {
         self.poll_download(ctx);
         self.poll_account(ctx);
         self.poll_progress();
-        self.poll_avatar(ctx);
         #[cfg(windows)]
         self.pump_profile_webview(ctx);
 
@@ -2442,9 +2333,6 @@ impl eframe::App for LauncherApp {
 
                 // Popup game menu ("..." button on Home).
                 views::chrome::game_menu(self, ui, full);
-
-                // Logout confirmation warning dialog.
-                views::account::logout_confirm(self, ui, full);
 
                 // Festive garland across the whole window (left edge to right edge),
                 // drawn last so it hangs above every interface element.
@@ -2701,39 +2589,4 @@ fn paint_home_backdrop(
         }
     }
     p.add(egui::Shape::mesh(mesh));
-}
-
-/// Downloads and decodes an avatar image (JPEG/PNG) with the system curl.exe.
-fn fetch_avatar_image(url: &str) -> Result<AvatarImage, String> {
-    let out = crate::game_update::hidden_command("curl.exe")
-        .args([
-            "-sS",
-            "-L",
-            "--fail",
-            "--max-time",
-            "20",
-            "-A",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TheButcherLauncher/0.1",
-            url,
-        ])
-        .output()
-        .map_err(|e| format!("curl.exe недоступен: {e}"))?;
-    if !out.status.success() || out.stdout.is_empty() {
-        return Err("Не удалось загрузить аватар.".to_owned());
-    }
-    let image = image::load_from_memory(&out.stdout)
-        .map_err(|e| format!("Формат аватара не поддерживается: {e}"))?;
-    let image = if image.width() > 512 || image.height() > 512 {
-        image.thumbnail(512, 512)
-    } else {
-        image
-    };
-    let rgba = image.to_rgba8();
-    let (width, height) = rgba.dimensions();
-    Ok(AvatarImage {
-        url: url.to_owned(),
-        width: width as usize,
-        height: height as usize,
-        rgba: rgba.into_raw(),
-    })
 }

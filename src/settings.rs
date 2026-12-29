@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 pub const APP_NAME: &str = "TheButcherLauncher";
-pub const APP_VERSION: &str = "0.1.0";
+pub const APP_VERSION: &str = "1.1.0";
 pub const SETTINGS_DIR_NAME: &str = "TheButcherLauncher";
 pub const DEFAULT_GAME_PATH: &str = r"D:\MiStrikeBuild\MiStrikeRelease\MiStrike.exe";
 

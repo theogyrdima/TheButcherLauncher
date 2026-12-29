@@ -166,6 +166,55 @@ body{
   box-shadow:0 8px 22px -12px rgba(255,69,58,.55);
 }
 .id-hero-btn-logout:hover svg{transform:translateX(2px)}
+
+/* ==== Logout confirmation, drawn inside the same HTML card ==== */
+.id-confirm{
+  position:absolute;inset:0;z-index:30;border-radius:28px;overflow:hidden;
+  display:flex;align-items:center;justify-content:center;
+  background:rgba(6,9,14,.50);
+  -webkit-backdrop-filter:blur(16px) saturate(1.08);
+  backdrop-filter:blur(16px) saturate(1.08);
+  opacity:0;visibility:hidden;pointer-events:none;
+  transition:opacity .2s ease,visibility 0s linear .2s;
+}
+.id-confirm.open{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .2s ease,visibility 0s}
+.id-confirm-panel{
+  width:min(560px,calc(100% - 56px));
+  padding:22px 26px 20px;border-radius:22px;
+  background:linear-gradient(180deg,rgba(30,33,40,.97) 0%,rgba(18,20,26,.98) 100%);
+  border:1px solid rgba(255,255,255,.14);
+  box-shadow:0 30px 70px -28px rgba(0,0,0,.9),inset 0 1px 0 rgba(255,255,255,.16);
+  transform:translateY(8px) scale(.975);
+  transition:transform .24s var(--ease-out);
+}
+.id-confirm.open .id-confirm-panel{transform:none}
+.id-confirm-head{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.id-confirm-icon{
+  width:38px;height:38px;border-radius:50%;flex:none;display:inline-grid;place-items:center;
+  background:rgba(255,69,58,.20);color:#ff8a84;border:1px solid rgba(255,120,110,.30);
+}
+.id-confirm-icon svg{width:19px;height:19px}
+.id-confirm-title{font-size:21px;font-weight:680;letter-spacing:-.025em;color:#fff;line-height:1.15}
+.id-confirm-text{margin:0;font-size:13px;line-height:1.5;color:rgba(255,255,255,.62);letter-spacing:.005em}
+.id-confirm-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
+.id-confirm-btn{
+  height:42px;padding:0 22px;border-radius:999px;border:1px solid rgba(255,255,255,.14);
+  background:rgba(255,255,255,.08);color:#fff;font:inherit;font-size:13.8px;font-weight:600;
+  letter-spacing:.01em;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;
+  transition:background-color .18s ease,border-color .18s ease,transform .18s var(--ease-spring),box-shadow .18s ease;
+}
+.id-confirm-btn svg{width:16px;height:16px;flex:none}
+.id-confirm-btn:hover{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.22)}
+.id-confirm-btn:active{transform:scale(.965)}
+.id-confirm-btn:focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
+.id-confirm-danger{
+  background:linear-gradient(180deg,#e4575f 0%,#cf3e48 100%);border-color:transparent;color:#fff;
+  box-shadow:0 10px 24px -12px rgba(229,72,77,.7),inset 0 1px 0 rgba(255,255,255,.25);
+}
+.id-confirm-danger:hover{
+  background:linear-gradient(180deg,#ef6169 0%,#d94751 100%);border-color:transparent;
+  box-shadow:0 12px 26px -12px rgba(229,72,77,.85),inset 0 1px 0 rgba(255,255,255,.28);
+}
 </style>
 </head>
 <body>
@@ -210,14 +259,34 @@ body{
       </div>
     </section>
   </div>
+  <div class="id-confirm" id="confirm" role="dialog" aria-modal="true" aria-labelledby="confirm-title" aria-hidden="true">
+    <div class="id-confirm-panel" id="confirm-panel">
+      <div class="id-confirm-head">
+        <span class="id-confirm-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+        </span>
+        <span class="id-confirm-title" id="confirm-title">Выйти из аккаунта?</span>
+      </div>
+      <p class="id-confirm-text">Прогресс и настройки останутся в TheButcherID. На этом компьютере профиль будет удалён, а синхронизация остановится — чтобы продолжить, нужно будет войти снова.</p>
+      <div class="id-confirm-actions">
+        <button type="button" class="id-confirm-btn" id="confirm-cancel">Отмена</button>
+        <button type="button" class="id-confirm-btn id-confirm-danger" id="confirm-logout">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+          Выйти
+        </button>
+      </div>
+    </div>
+  </div>
 </div>
 <script>
 (function () {
   'use strict';
   var host = document.getElementById('host');
   var hero = document.getElementById('hero');
+  var confirmEl = document.getElementById('confirm');
   var $ = function (id) { return document.getElementById(id); };
   var tilt = { rx: 0, ry: 0, mx: 50, my: 30 };
+  var confirmOpen = false;
 
   function applyTilt() {
     hero.style.setProperty('--rx', tilt.rx.toFixed(2) + 'deg');
@@ -226,8 +295,26 @@ body{
     hero.style.setProperty('--my', tilt.my.toFixed(1) + '%');
   }
 
+  function openConfirm() {
+    if (confirmOpen) return;
+    confirmOpen = true;
+    tilt.rx = 0; tilt.ry = 0; tilt.mx = 50; tilt.my = 30;
+    applyTilt();
+    confirmEl.classList.add('open');
+    confirmEl.setAttribute('aria-hidden', 'false');
+    try { $('confirm-cancel').focus({ preventScroll: true }); } catch (err) {}
+  }
+
+  function closeConfirm() {
+    if (!confirmOpen) return;
+    confirmOpen = false;
+    confirmEl.classList.remove('open');
+    confirmEl.setAttribute('aria-hidden', 'true');
+  }
+
   // Exact pointer maths from TheButcherID's id-hero card.
   hero.addEventListener('mousemove', function (e) {
+    if (confirmOpen) return;
     var t = hero.getBoundingClientRect();
     var nx = Math.min(1, Math.max(0, (e.clientX - t.left) / t.width));
     var ny = Math.min(1, Math.max(0, (e.clientY - t.top) / t.height));
@@ -238,6 +325,7 @@ body{
     applyTilt();
   });
   hero.addEventListener('mouseleave', function () {
+    if (confirmOpen) return;
     tilt.rx = 0; tilt.ry = 0; tilt.mx = 50; tilt.my = 30;
     applyTilt();
   });
@@ -279,6 +367,7 @@ body{
 
   window.__tbSetProfile = function (p) {
     p = p || {};
+    closeConfirm();
     var name = String(p.name || '');
     var email = String(p.email || '');
     $('name').textContent = name;
@@ -288,6 +377,7 @@ body{
     $('since').textContent = String(p.created_display || '');
     renderAvatar(p);
     host.classList.add('ready');
+    if (p.confirm_preview) openConfirm();
   };
 
   function post(message) {
@@ -297,13 +387,35 @@ body{
   }
 
   $('btn-edit').addEventListener('click', function () { post('edit'); });
-  $('btn-logout').addEventListener('click', function () { post('logout'); });
+  $('btn-logout').addEventListener('click', function () { openConfirm(); });
+  $('confirm-cancel').addEventListener('click', function () { closeConfirm(); });
+  $('confirm-logout').addEventListener('click', function () {
+    closeConfirm();
+    post('logout_confirm');
+  });
+  confirmEl.addEventListener('click', function (e) {
+    if (e.target === confirmEl) closeConfirm();
+  });
+  document.addEventListener('mousedown', function (e) {
+    if (confirmOpen && !confirmEl.contains(e.target)) closeConfirm();
+  });
 
   // Keep launcher hotkeys working while the webview has keyboard focus.
   document.addEventListener('keydown', function (e) {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     var k = e.key;
     if (!k) return;
+    if (confirmOpen) {
+      if (k === 'Escape') {
+        e.preventDefault();
+        closeConfirm();
+      } else if (k.length === 1 && k !== ' ') {
+        e.preventDefault();
+      } else if (/^F([1-9]|1[0-2])$/.test(k)) {
+        e.preventDefault();
+      }
+      return;
+    }
     if (k.length === 1) k = k.toUpperCase();
     if (k.length === 1 || k === 'Escape' || k === 'Enter' || /^F([1-9]|1[0-2])$/.test(k)) {
       e.preventDefault();
