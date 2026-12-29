@@ -1,9 +1,9 @@
 {
-  "version": "1.0.0",
-  "gdrive_file_id": "1RGJivyxUUiv6zZTg29YKvt5wZRHDbHH9",
+  "version": "1.1.0",
+  "gdrive_file_id": "1Z2B3GAaIVZka197pMwuGA5Vi7nWlkJho",
   "url": "",
   "file_name": "MiStrike.zip",
-  "size": 289835878,
-  "sha256": "00debc00f95fc6ea93ea2964a1f8c46bc460428c3d25213f8ab1ccd3ab9e38c8",
-  "notes": "Первая публичная сборка MiStrike"
+  "size": 291169428,
+  "sha256": "6aa15de6f7b734d8bcb82d097b4563992e8ee80d1cfb420edad645c8463d1c04",
+  "notes": "Обновление MiStrike 1.1.0"
 }
