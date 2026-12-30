@@ -56,6 +56,27 @@ pub const HOLD_SECS: f32 = 0.72;
 pub const TOAST_LIFE: f32 = 3.6;
 pub const PAGE_ANIM_SECS: f32 = 0.36;
 
+/// Converts technical sign-in errors into short messages suitable for the UI.
+fn friendly_account_error(err: &str) -> String {
+    let text = err.trim();
+    if text.is_empty() {
+        return "Не удалось войти. Попробуйте ещё раз.".to_owned();
+    }
+    let lower = text.to_lowercase();
+    if text == "Вход отменён" || lower.contains("ожидания входа истекло") {
+        return text.to_owned();
+    }
+    if lower.contains("интернет")
+        || lower.contains("связ")
+        || lower.contains("недоступ")
+        || lower.contains("сервер")
+        || lower.contains("сети")
+    {
+        return "Не удалось войти. Проверьте подключение к интернету и попробуйте снова.".to_owned();
+    }
+    "Не удалось войти. Попробуйте ещё раз.".to_owned()
+}
+
 pub fn main_area() -> Rect {
     Rect::from_min_size(Pos2::new(MAIN_X, MAIN_Y), vec2(MAIN_W, MAIN_H))
 }
@@ -939,7 +960,7 @@ impl LauncherApp {
             DemoMode::ToastOk => app.toast(ToastKind::Success, "Игра завершена · 01:42".to_owned()),
             DemoMode::ToastError => app.toast(
                 ToastKind::Error,
-                "Не удалось запустить игру: файл MiStrike.exe не найден".to_owned(),
+                "Не удалось запустить игру".to_owned(),
             ),
             DemoMode::ToastInfo => app.toast(ToastKind::Info, "Настройки сохранены".to_owned()),
             _ => {}
@@ -1231,7 +1252,7 @@ impl LauncherApp {
             Ok(a) => a,
             Err(e) => {
                 self.launch_args_error = Some(e.clone());
-                self.toast(ToastKind::Error, format!("Параметры запуска: {e}"));
+                self.toast(ToastKind::Error, "Не удалось запустить игру. Проверьте настройки.".to_owned());
                 self.navigate_to(Page::Settings, ctx, None);
                 return;
             }
@@ -1300,8 +1321,8 @@ impl LauncherApp {
                     self.spawn_launch_effect(pos);
                 }
             }
-            Err(e) => {
-                self.toast(ToastKind::Error, format!("Не удалось запустить игру: {e}"));
+            Err(_) => {
+                self.toast(ToastKind::Error, "Не удалось запустить игру. Попробуйте ещё раз.".to_owned());
             }
         }
     }
@@ -1328,9 +1349,9 @@ impl LauncherApp {
             let dur = settings::format_duration(info.duration.as_secs());
             match info.code.unwrap_or(0) {
                 0 => self.toast(ToastKind::Success, format!("Игра завершена · {dur}")),
-                code => self.toast(
+                _code => self.toast(
                     ToastKind::Error,
-                    format!("Игра завершилась с кодом {code} · {dur}"),
+                    format!("Игра завершилась с ошибкой · {dur}"),
                 ),
             }
             // Pick up the wallet balance the game just wrote before uploading it.
@@ -1384,8 +1405,8 @@ impl LauncherApp {
         }
         let current = PathBuf::from(settings::clean_path(&self.settings.game_path));
         let mut dialog = rfd::FileDialog::new()
-            .set_title("Выберите исполняемый файл MiStrike")
-            .add_filter("Исполняемый файл", &["exe"])
+            .set_title("Выберите файл игры MiStrike")
+            .add_filter("Файл игры", &["exe"])
             .add_filter("Все файлы", &["*"]);
         if let Some(dir) = current.parent() {
             if dir.is_dir() {
@@ -1405,8 +1426,7 @@ impl LauncherApp {
                 self.settings.game_path = picked.display().to_string();
                 self.on_settings_changed();
                 if self.check.is_valid() {
-                    let name = settings::file_display_name(&self.settings.game_path);
-                    self.toast(ToastKind::Success, format!("Выбран файл: {name}"));
+                    self.toast(ToastKind::Success, "Файл игры выбран".to_owned());
                     self.flash = 0.45;
                 } else {
                     let msg = self.check.help_text().to_owned();
@@ -1415,7 +1435,7 @@ impl LauncherApp {
             } else {
                 self.toast(
                     ToastKind::Error,
-                    "Выбранный файл не является приложением .exe".to_owned(),
+                    "Выберите файл игры MiStrike".to_owned(),
                 );
             }
         }
@@ -1425,12 +1445,8 @@ impl LauncherApp {
     pub fn recheck_game(&mut self, ctx: &Context, _click: Option<Pos2>) {
         self.check = PathCheck::check(&self.settings.game_path);
         match &self.check {
-            PathCheck::Valid(file) => {
-                let name = settings::file_display_name(&self.settings.game_path);
-                self.toast(
-                    ToastKind::Success,
-                    format!("Файл в порядке: {name} · {}", settings::format_size(file.size_bytes)),
-                );
+            PathCheck::Valid(_) => {
+                self.toast(ToastKind::Success, "Файл игры в порядке".to_owned());
                 self.flash = (self.flash + 0.4).min(1.0);
             }
             other => {
@@ -1443,19 +1459,18 @@ impl LauncherApp {
 
     pub fn auto_find_game(&mut self, ctx: &Context, _click: Option<Pos2>) {
         if self.check.is_valid() {
-            let name = settings::file_display_name(&self.settings.game_path);
-            self.toast(ToastKind::Info, format!("Файл игры уже найден: {name}"));
+            self.toast(ToastKind::Info, "Игра уже найдена".to_owned());
             return;
         }
         if let Some(found) = settings::auto_find_game(true) {
             self.settings.game_path = found.display().to_string();
             self.on_settings_changed();
             self.flash = 0.6;
-            self.toast(ToastKind::Success, format!("Игра найдена: {}", self.settings.game_path));
+            self.toast(ToastKind::Success, "Игра найдена".to_owned());
         } else {
             self.toast(
                 ToastKind::Error,
-                "Не удалось найти MiStrike.exe. Укажите путь вручную.".to_owned(),
+                "Не удалось найти игру. Укажите путь вручную.".to_owned(),
             );
         }
         ctx.request_repaint();
@@ -1473,9 +1488,9 @@ impl LauncherApp {
                     self.last_saved_at = Some(Instant::now());
                     self.save_error = None;
                 }
-                Err(e) => {
-                    self.save_error = Some(e.to_string());
-                    self.toast(ToastKind::Error, format!("Не удалось сохранить настройки: {e}"));
+                Err(_) => {
+                    self.save_error = Some("Не удалось сохранить настройки".to_owned());
+                    self.toast(ToastKind::Error, "Не удалось сохранить настройки".to_owned());
                 }
             }
         } else {
@@ -1518,21 +1533,21 @@ impl LauncherApp {
             ctx.request_repaint();
             return;
         };
-        if let Err(e) = Command::new("explorer.exe").arg(&dir).spawn() {
-            self.toast(ToastKind::Error, format!("Не удалось открыть проводник: {e}"));
+        if Command::new("explorer.exe").arg(&dir).spawn().is_err() {
+            self.toast(ToastKind::Error, "Не удалось открыть папку".to_owned());
         }
         ctx.request_repaint();
     }
 
     pub fn open_settings_folder(&mut self, ctx: &Context, _click: Option<Pos2>) {
         let dir = settings::settings_dir();
-        if let Err(e) = std::fs::create_dir_all(&dir) {
-            self.toast(ToastKind::Error, format!("Не удалось создать папку настроек: {e}"));
+        if std::fs::create_dir_all(&dir).is_err() {
+            self.toast(ToastKind::Error, "Не удалось открыть папку настроек".to_owned());
             ctx.request_repaint();
             return;
         }
-        if let Err(e) = Command::new("explorer.exe").arg(&dir).spawn() {
-            self.toast(ToastKind::Error, format!("Не удалось открыть проводник: {e}"));
+        if Command::new("explorer.exe").arg(&dir).spawn().is_err() {
+            self.toast(ToastKind::Error, "Не удалось открыть папку настроек".to_owned());
         }
         ctx.request_repaint();
     }
@@ -1591,13 +1606,13 @@ impl LauncherApp {
                     self.check = PathCheck::check(&self.settings.game_path);
                     self.toast(ToastKind::Success, "Игра удалена".to_owned());
                 }
-                Err(e) => self.toast(ToastKind::Error, format!("Не удалось удалить игру: {e}")),
+                Err(_) => self.toast(ToastKind::Error, "Не удалось удалить игру".to_owned()),
             },
             Some(_) => {
                 self.check = PathCheck::check(&self.settings.game_path);
                 self.toast(ToastKind::Info, "Папка с игрой уже удалена".to_owned());
             }
-            None => self.toast(ToastKind::Error, "Не удалось определить папку игры".to_owned()),
+            None => self.toast(ToastKind::Error, "Не удалось найти папку с игрой".to_owned()),
         }
         ctx.request_repaint();
     }
@@ -1620,12 +1635,9 @@ impl LauncherApp {
         }
         let launcher = match std::env::current_exe() {
             Ok(path) => path.display().to_string(),
-            Err(e) => {
+            Err(_) => {
                 self.close_game_menu();
-                self.toast(
-                    ToastKind::Error,
-                    format!("Не удалось определить путь лаунчера: {e}"),
-                );
+                self.toast(ToastKind::Error, "Не удалось создать ярлык".to_owned());
                 ctx.request_repaint();
                 return;
             }
@@ -1711,7 +1723,7 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
                 });
                 self.toast(ToastKind::Info, working_toast.to_owned());
             }
-            Err(e) => self.toast(ToastKind::Error, format!("Не удалось создать ярлык: {e}")),
+            Err(_) => self.toast(ToastKind::Error, "Не удалось создать ярлык".to_owned()),
         }
         ctx.request_repaint();
     }
@@ -1724,11 +1736,8 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
         }
         let target = match std::env::current_exe() {
             Ok(path) => path.display().to_string(),
-            Err(e) => {
-                self.toast(
-                    ToastKind::Error,
-                    format!("Не удалось определить путь лаунчера: {e}"),
-                );
+            Err(_) => {
+                self.toast(ToastKind::Error, "Не удалось создать ярлык".to_owned());
                 ctx.request_repaint();
                 return;
             }
@@ -1785,7 +1794,7 @@ $s.Save()
                 });
                 self.toast(ToastKind::Info, "Создаю ярлык…".to_owned());
             }
-            Err(e) => self.toast(ToastKind::Error, format!("Не удалось создать ярлык: {e}")),
+            Err(_) => self.toast(ToastKind::Error, "Не удалось создать ярлык".to_owned()),
         }
         ctx.request_repaint();
     }
@@ -1840,10 +1849,10 @@ $s.Save()
             return;
         };
         let install_dir = dialog.install_dir;
-        if let Err(e) = std::fs::create_dir_all(&install_dir) {
+        if std::fs::create_dir_all(&install_dir).is_err() {
             self.toast(
                 ToastKind::Error,
-                format!("Не удалось создать папку установки: {e}"),
+                "Не удалось начать установку. Выберите другую папку.".to_owned(),
             );
             ctx.request_repaint();
             return;
@@ -1949,7 +1958,7 @@ $s.Save()
                 if !manifest.has_source() {
                     self.toast(
                         ToastKind::Error,
-                        "В update.json не указана ссылка на файл игры (gdrive_file_id или url)".to_owned(),
+                        "Не удалось подготовить загрузку. Попробуйте позже.".to_owned(),
                     );
                     return;
                 }
@@ -1962,7 +1971,7 @@ $s.Save()
                     if kind == UpdateCheckKind::Manual {
                         self.toast(
                             ToastKind::Info,
-                            format!("Доступно обновление MiStrike {remote} — нажмите «Обновить»"),
+                            "Доступно обновление MiStrike — нажмите «Обновить»".to_owned(),
                         );
                     }
                 } else {
@@ -1976,12 +1985,12 @@ $s.Save()
                         } else if !newer {
                             self.toast(
                                 ToastKind::Success,
-                                format!("Установлена актуальная версия · {local}"),
+                                "Установлена актуальная версия".to_owned(),
                             );
                         } else {
                             self.toast(
                                 ToastKind::Error,
-                                "В update.json не указана ссылка на файл игры (gdrive_file_id или url)".to_owned(),
+                                "Не удалось подготовить загрузку. Попробуйте позже.".to_owned(),
                             );
                         }
                     }
@@ -1998,7 +2007,6 @@ $s.Save()
         let temp_path = temp_dir.join(format!("dl-{}", manifest.file_name()));
         let _ = std::fs::remove_file(&temp_path);
         let total = manifest.size;
-        let version = manifest.clean_version();
         let rx = game_update::download_async(manifest.clone(), temp_path.clone());
         self.download = Some(DownloadTask {
             manifest,
@@ -2013,7 +2021,7 @@ $s.Save()
             last_time: Instant::now(),
             speed_bps: 0.0,
         });
-        self.toast(ToastKind::Info, format!("Загрузка MiStrike {version}…"));
+        self.toast(ToastKind::Info, "Загрузка MiStrike…".to_owned());
         ctx.request_repaint();
     }
 
@@ -2021,10 +2029,10 @@ $s.Save()
         if let Some(rx) = self.update_check_rx.take() {
             match rx.try_recv() {
                 Ok(Ok(m)) => self.handle_manifest(m, ctx),
-                Ok(Err(e)) => {
+                Ok(Err(_)) => {
                     let kind = self.update_check_kind;
                     if kind != UpdateCheckKind::Passive {
-                        self.toast(ToastKind::Error, format!("Обновления: {e}"));
+                        self.toast(ToastKind::Error, "Не удалось проверить обновления. Попробуйте позже.".to_owned());
                     }
                 }
                 Err(mpsc::TryRecvError::Empty) => self.update_check_rx = Some(rx),
@@ -2103,11 +2111,11 @@ $s.Save()
             }
             ctx.request_repaint();
         }
-        if let Some(err) = fail {
+        if fail.is_some() {
             if let Some(dl) = self.download.take() {
                 let _ = std::fs::remove_file(&dl.temp_path);
             }
-            self.toast(ToastKind::Error, format!("Загрузка игры: {err}"));
+            self.toast(ToastKind::Error, "Не удалось загрузить игру. Проверьте подключение к интернету и попробуйте ещё раз.".to_owned());
             ctx.request_repaint();
         } else if finished {
             if let Some(dl) = self.download.take() {
@@ -2140,10 +2148,10 @@ $s.Save()
                     self.create_shortcuts_with(ctx, desktop_shortcut, start_menu_shortcut);
                 }
                 self.flash = 0.6;
-                self.toast(ToastKind::Success, format!("MiStrike {version} установлена"));
+                self.toast(ToastKind::Success, "MiStrike установлена".to_owned());
                 crate::platform::notify(
-                    "MiStrike загружена",
-                    &format!("Версия {version} установлена — можно запускать игру"),
+                    "MiStrike установлена",
+                    "Игра готова — можно запускать MiStrike",
                 );
             }
             ctx.request_repaint();
@@ -2199,7 +2207,7 @@ $s.Save()
         if let Some(rx) = self.backup_rx.take() {
             match rx.try_recv() {
                 Ok(Ok(())) => {}
-                Ok(Err(e)) => self.toast(ToastKind::Error, format!("Резервная копия игры: {e}")),
+                Ok(Err(_)) => self.toast(ToastKind::Error, "Не удалось подготовить восстановление игры.".to_owned()),
                 Err(mpsc::TryRecvError::Empty) => self.backup_rx = Some(rx),
                 Err(mpsc::TryRecvError::Disconnected) => {}
             }
@@ -2222,9 +2230,9 @@ $s.Save()
                     };
                     self.toast(ToastKind::Success, msg);
                 }
-                Ok(Err(e)) => {
+                Ok(Err(_)) => {
                     self.shortcut_done_toast.clear();
-                    self.toast(ToastKind::Error, format!("Не удалось создать ярлык: {e}"));
+                    self.toast(ToastKind::Error, "Не удалось создать ярлык".to_owned());
                 }
                 Err(mpsc::TryRecvError::Empty) => self.shortcut_rx = Some(rx),
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -2238,11 +2246,11 @@ $s.Save()
                     let text = if report.restored == 0 {
                         "Все файлы игры в порядке".to_owned()
                     } else {
-                        format!("Игра восстановлена · файлов: {}", report.restored)
+                        "Игра восстановлена".to_owned()
                     };
                     self.toast(ToastKind::Success, text);
                 }
-                Ok(Err(e)) => self.toast(ToastKind::Error, format!("Восстановление: {e}")),
+                Ok(Err(_)) => self.toast(ToastKind::Error, "Не удалось восстановить игру. Попробуйте ещё раз.".to_owned()),
                 Err(mpsc::TryRecvError::Empty) => self.restore_rx = Some(rx),
                 Err(mpsc::TryRecvError::Disconnected) => {}
             }
@@ -2277,10 +2285,9 @@ $s.Save()
                 self.last_saved_at = Some(Instant::now());
                 self.save_error = None;
             }
-            Err(e) => {
-                let msg = e.to_string();
-                self.save_error = Some(msg.clone());
-                self.toast(ToastKind::Error, format!("Не удалось сохранить настройки: {msg}"));
+            Err(_) => {
+                self.save_error = Some("Не удалось сохранить настройки".to_owned());
+                self.toast(ToastKind::Error, "Не удалось сохранить настройки".to_owned());
             }
         }
     }
@@ -2308,7 +2315,7 @@ $s.Save()
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     finished = Some(Err(
-                        "Сервер входа неожиданно завершил работу. Попробуйте снова.".to_owned(),
+                        "Не удалось завершить вход. Попробуйте снова.".to_owned(),
                     ));
                     break;
                 }
@@ -2321,10 +2328,10 @@ $s.Save()
         match result {
             Ok(profile) => {
                 if !self.account_preview {
-                    if let Err(err) = account::save_profile(&profile) {
+                    if account::save_profile(&profile).is_err() {
                         self.toast(
                             ToastKind::Error,
-                            format!("Не удалось сохранить профиль: {err}"),
+                            "Не удалось сохранить данные аккаунта".to_owned(),
                         );
                     }
                 }
@@ -2342,8 +2349,9 @@ $s.Save()
                 self.start_progress_sync(ProgressOp::AutoLink, ctx);
             }
             Err(err) => {
-                self.account_error = Some(err.clone());
-                self.toast(ToastKind::Error, err);
+                let msg = friendly_account_error(&err);
+                self.account_error = Some(msg.clone());
+                self.toast(ToastKind::Error, msg);
             }
         }
     }
@@ -2363,7 +2371,7 @@ $s.Save()
                 self.sign_in = Some(task);
             }
             Err(err) => {
-                self.account_error = Some(err);
+                self.account_error = Some(friendly_account_error(&err));
             }
         }
     }
@@ -2387,8 +2395,9 @@ $s.Save()
                 if missing {
                     self.account_setup_open = true;
                 }
-                self.account_error = Some(err.clone());
-                self.toast(ToastKind::Error, err);
+                let msg = friendly_account_error(&err);
+                self.account_error = Some(msg.clone());
+                self.toast(ToastKind::Error, msg);
             }
         }
     }
@@ -2405,8 +2414,8 @@ $s.Save()
         let Some(task) = &self.sign_in else {
             return;
         };
-        if let Err(err) = account::open_browser(&task.auth_url) {
-            let msg = format!("Не удалось открыть браузер: {err}");
+        if account::open_browser(&task.auth_url).is_err() {
+            let msg = "Не удалось открыть браузер. Попробуйте ещё раз.".to_owned();
             self.account_error = Some(msg.clone());
             self.toast(ToastKind::Error, msg);
         }
@@ -2540,10 +2549,8 @@ $s.Save()
                         || profile.linked_providers != incoming_profile.linked_providers;
                     *profile = incoming_profile;
                     if changed && !self.account_preview {
-                        if let Err(err) = account::save_profile(profile) {
-                            save_error = Some(format!(
-                                "Не удалось сохранить профиль TheButcherID: {err}"
-                            ));
+                        if account::save_profile(profile).is_err() {
+                            save_error = Some("Не удалось сохранить данные аккаунта".to_owned());
                         }
                     }
                 }
@@ -2564,7 +2571,7 @@ $s.Save()
                         };
                         self.toast(
                             ToastKind::Success,
-                            "Прогресс сохранён в аккаунт TheButcherID".to_owned(),
+                            "Прогресс сохранён в аккаунт".to_owned(),
                         );
                     }
                     Ok(SyncResultKind::Downloaded { at, .. }) => {
@@ -2574,7 +2581,7 @@ $s.Save()
                         };
                         self.toast(
                             ToastKind::Success,
-                            "Прогресс загружен из аккаунта TheButcherID".to_owned(),
+                            "Прогресс загружен из аккаунта".to_owned(),
                         );
                     }
                     Ok(SyncResultKind::InSync { at }) => {
@@ -2586,15 +2593,17 @@ $s.Save()
                     Ok(SyncResultKind::Empty) => {
                         self.progress_state = ProgressState::Idle;
                     }
-                    Err(err) => {
-                        self.progress_state = ProgressState::Error(err.clone());
-                        self.toast(ToastKind::Error, err);
+                    Err(_) => {
+                        let msg = "Не удалось синхронизировать прогресс. Попробуйте позже.".to_owned();
+                        self.progress_state = ProgressState::Error(msg.clone());
+                        self.toast(ToastKind::Error, msg);
                     }
                 }
             }
-            Err(err) => {
-                self.progress_state = ProgressState::Error(err.clone());
-                self.toast(ToastKind::Error, err);
+            Err(_) => {
+                let msg = "Не удалось синхронизировать прогресс. Попробуйте позже.".to_owned();
+                self.progress_state = ProgressState::Error(msg.clone());
+                self.toast(ToastKind::Error, msg);
             }
         }
     }
@@ -2617,12 +2626,11 @@ $s.Save()
                     self.last_saved_at = Some(Instant::now());
                     self.save_error = None;
                 }
-                Err(err) => {
-                    let msg = err.to_string();
-                    self.save_error = Some(msg.clone());
+                Err(_) => {
+                    self.save_error = Some("Не удалось сохранить настройки".to_owned());
                     self.toast(
                         ToastKind::Error,
-                        format!("Не удалось сохранить настройки из аккаунта: {msg}"),
+                        "Не удалось сохранить настройки".to_owned(),
                     );
                 }
             }
@@ -2631,8 +2639,8 @@ $s.Save()
 
     /// Opens the TheButcherID website profile editor in the default browser.
     pub fn open_profile_editor(&mut self) {
-        if let Err(err) = account::open_browser(&account::thebutcherid_profile_url()) {
-            let msg = format!("Не удалось открыть сайт TheButcherID: {err}");
+        if account::open_browser(&account::thebutcherid_profile_url()).is_err() {
+            let msg = "Не удалось открыть сайт в браузере.".to_owned();
             self.account_error = Some(msg.clone());
             self.toast(ToastKind::Error, msg);
         }
@@ -2645,10 +2653,10 @@ $s.Save()
         }
         self.account_setup = entered.clone();
         if !self.account_preview {
-            if let Err(err) = account::save_config(&entered) {
+            if account::save_config(&entered).is_err() {
                 self.toast(
                     ToastKind::Error,
-                    format!("Не удалось сохранить настройки входа: {err}"),
+                    "Не удалось сохранить настройки".to_owned(),
                 );
                 return;
             }
@@ -2876,7 +2884,7 @@ $s.Save()
         #[cfg(windows)]
         if let Some(webview) = self.mibucks_embed.webview.as_ref() {
             webview.reload();
-            self.toast(ToastKind::Info, "Обновляю раздел TheButcherID".to_owned());
+            self.toast(ToastKind::Info, "Обновляем MiBucks…".to_owned());
             ctx.request_repaint();
             return;
         }
@@ -3091,10 +3099,10 @@ $s.Save()
         }
         *profile = incoming;
         if changed && !self.account_preview {
-            if let Err(err) = account::save_profile(profile) {
+            if account::save_profile(profile).is_err() {
                 self.toast(
                     ToastKind::Error,
-                    format!("Не удалось сохранить профиль TheButcherID: {err}"),
+                    "Не удалось сохранить данные аккаунта".to_owned(),
                 );
             }
         }
@@ -3142,13 +3150,13 @@ $s.Save()
             .trim_start_matches('@')
             .to_lowercase();
         if nick.is_empty() {
-            self.toast(ToastKind::Info, "Введите ник друга в TheButcherID".to_owned());
+            self.toast(ToastKind::Info, "Введите имя друга".to_owned());
             return;
         }
         if !nick.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || nick.len() < 3 {
             self.toast(
                 ToastKind::Error,
-                "Ник состоит из латинских букв, цифр и «_», от 3 символов".to_owned(),
+                "Введите имя друга: минимум 3 латинские буквы, цифры или «_»".to_owned(),
             );
             return;
         }
@@ -3261,7 +3269,7 @@ $s.Save()
         #[cfg(windows)]
         if let Some(webview) = self.chat_embed.webview.as_ref() {
             webview.reload();
-            self.toast(ToastKind::Info, "Обновляю чаты TheButcherID".to_owned());
+            self.toast(ToastKind::Info, "Обновляем чаты…".to_owned());
             ctx.request_repaint();
             return;
         }
@@ -3314,7 +3322,7 @@ $s.Save()
         };
         self.chat_ticket_rx = None;
         let Some(outcome) = outcome else {
-            self.chat_embed.error = Some("Связь с TheButcherID прервана.".to_owned());
+            self.chat_embed.error = Some("Не удалось загрузить чаты.".to_owned());
             return;
         };
         let same_account = self
@@ -3329,8 +3337,8 @@ $s.Save()
                     self.chat_embed.ticket = Some(ticket);
                     self.chat_embed.error = None;
                 }
-                Err(err) => {
-                    self.chat_embed.error = Some(err);
+                Err(_) => {
+                    self.chat_embed.error = Some("Не удалось загрузить чаты.".to_owned());
                 }
             }
         }
@@ -3483,7 +3491,7 @@ $s.Save()
             let name = self.friend_name_for(&host.id);
             self.toast(
                 ToastKind::Info,
-                format!("Подключаемся к лобби команды {name}…"),
+                format!("Подключаемся к игре {name}…"),
             );
             ctx.request_repaint();
         }
@@ -3546,7 +3554,7 @@ $s.Save()
                 let name = self.friend_name_for(id);
                 self.toast(
                     ToastKind::Info,
-                    format!("Приглашение отправлено {name} · создаём комнату…"),
+                    format!("Приглашение отправлено {name}"),
                 );
                 self.start_coop_host(ctx);
             }
@@ -3677,7 +3685,7 @@ $s.Save()
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.friends_rx = None;
                     self.friends_busy = false;
-                    self.friends_error = Some("Связь с TheButcherID прервана.".to_owned());
+                    self.friends_error = Some("Не удалось загрузить друзей.".to_owned());
                 }
             }
         }
@@ -3710,9 +3718,13 @@ $s.Save()
                         self.update_friend_notifications(previous.as_ref(), ctx);
                     }
                     Err(err) => {
-                        self.friends_error = Some(err.clone());
+                        self.friends_error = Some("Не удалось загрузить друзей.".to_owned());
                         if !matches!(outcome.task, friends::FriendsTask::Refresh) {
-                            self.toast(ToastKind::Error, err);
+                            let _ = err;
+                            self.toast(
+                                ToastKind::Error,
+                                "Не удалось выполнить действие. Попробуйте ещё раз.".to_owned(),
+                            );
                         }
                     }
                 }
@@ -3777,7 +3789,7 @@ $s.Save()
                     if !status.error.is_empty() && status.error != self.coop_last_error {
                         self.toast(
                             ToastKind::Error,
-                            format!("Сетевая игра: {}", status.error),
+                            "Не удалось подключиться к игре. Попробуйте ещё раз.".to_owned(),
                         );
                     }
                     self.coop_last_error = status.error.clone();
@@ -3875,10 +3887,10 @@ $s.Save()
     fn start_coop_host(&mut self, ctx: &Context) {
         if self.running.is_some() {
             match friends::write_coop_command("host", "") {
-                Ok(()) => self.toast(ToastKind::Info, "Создаю комнату в MiStrike…".to_owned()),
-                Err(err) => self.toast(
+                Ok(()) => self.toast(ToastKind::Info, "Запускаем игру…".to_owned()),
+                Err(_) => self.toast(
                     ToastKind::Error,
-                    format!("Не удалось передать команду игре: {err}"),
+                    "Не удалось запустить совместную игру. Попробуйте ещё раз.".to_owned(),
                 ),
             }
             self.presence_last_sent = Instant::now() - Duration::from_secs(30);
@@ -3909,18 +3921,18 @@ $s.Save()
     fn start_coop_join(&mut self, code: &str, ctx: &Context) {
         let code = code.trim().to_uppercase();
         if code.len() < 4 {
-            self.toast(ToastKind::Error, "Некорректный код комнаты".to_owned());
+            self.toast(ToastKind::Error, "Не удалось подключиться к игре".to_owned());
             return;
         }
         if self.running.is_some() {
             match friends::write_coop_command("join", &code) {
                 Ok(()) => self.toast(
                     ToastKind::Info,
-                    format!("Подключаюсь к комнате {code}…"),
+                    "Подключаемся к игре…".to_owned(),
                 ),
-                Err(err) => self.toast(
+                Err(_) => self.toast(
                     ToastKind::Error,
-                    format!("Не удалось передать команду игре: {err}"),
+                    "Не удалось запустить совместную игру. Попробуйте ещё раз.".to_owned(),
                 ),
             }
             self.presence_last_sent = Instant::now() - Duration::from_secs(30);
@@ -3965,7 +3977,7 @@ $s.Save()
                     },
                 );
             }
-            Err(err) => self.toast(ToastKind::Error, format!("Автозапуск: {err}")),
+            Err(_) => self.toast(ToastKind::Error, "Не удалось изменить автозапуск".to_owned()),
         }
         ctx.request_repaint();
     }

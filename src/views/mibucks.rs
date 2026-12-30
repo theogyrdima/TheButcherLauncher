@@ -79,7 +79,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         }
     };
     let failed = app.mibucks_embed.failed || disabled;
-    let error = app.mibucks_embed.error.clone();
+    let has_error = app.mibucks_embed.error.is_some();
     let center_x = area.center().x;
 
     if app.screenshot.is_some() {
@@ -94,7 +94,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
             &p,
             Pos2::new(center_x, area.top() + area.height() * 0.44),
             Align2::CENTER_CENTER,
-            "Встроенный раздел TheButcherID",
+            "MiBucks",
             bold(22.0),
             INK,
             -0.3,
@@ -105,7 +105,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
             &p,
             Pos2::new(center_x, area.top() + area.height() * 0.51),
             Align2::CENTER_CENTER,
-            "Страница MiBucks открывается напрямую из TheButcherID: баланс, управление, аналитика и история операций.",
+            "Баланс, покупки и история операций в одном месте.",
             text(13.5),
             MUTED,
             0.02,
@@ -127,7 +127,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
             &p,
             Pos2::new(center_x, area.top() + area.height() * 0.46),
             Align2::CENTER_CENTER,
-            "Встроенный раздел TheButcherID недоступен",
+            "MiBucks недоступен",
             bold(21.0),
             INK,
             -0.3,
@@ -138,7 +138,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
             &p,
             Pos2::new(center_x, area.top() + area.height() * 0.53),
             Align2::CENTER_CENTER,
-            "Для страницы MiBucks нужен Microsoft Edge WebView2 Runtime. Установите его и перезапустите лаунчер.",
+            "Не удалось загрузить раздел. Перезапустите лаунчер или попробуйте позже.",
             text(13.5),
             MUTED,
             0.02,
@@ -148,7 +148,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         return;
     }
 
-    if let Some(message) = error {
+    if has_error {
         icons::draw_icon(
             &p,
             Icon::Alert,
@@ -160,7 +160,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
             &p,
             Pos2::new(center_x, area.top() + area.height() * 0.42),
             Align2::CENTER_CENTER,
-            "Не удалось открыть раздел TheButcherID",
+            "Не удалось открыть MiBucks",
             bold(21.0),
             INK,
             -0.3,
@@ -171,7 +171,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
             &p,
             Pos2::new(center_x, area.top() + area.height() * 0.50),
             Align2::CENTER_CENTER,
-            &message,
+            "Проверьте подключение к интернету и попробуйте ещё раз.",
             text(13.5),
             MUTED,
             0.02,
@@ -221,7 +221,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         &p,
         Pos2::new(center_x, area.top() + area.height() * 0.50),
         Align2::CENTER_CENTER,
-        "Загрузка раздела TheButcherID…",
+        "Загрузка MiBucks…",
         bold(18.0),
         INK,
         -0.2,
@@ -232,7 +232,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         &p,
         Pos2::new(center_x, area.top() + area.height() * 0.56),
         Align2::CENTER_CENTER,
-        "Баланс, управление и история операций MiBucks открываются напрямую из TheButcherID.",
+        "Баланс, покупки и история операций загружаются…",
         text(13.0),
         MUTED,
         0.02,

@@ -58,15 +58,14 @@ pub fn ledges_for(page: Page, tag_pill: Option<Rect>, hide_account_main_snow: bo
             let x0 = m.left();
             let x1 = m.right();
             let c1_top = m.top() + 82.0;
-            let c2_top = c1_top + 126.0 + 10.0;
-            let c3_top = c2_top + 104.0 + 10.0;
+            let after_top = c1_top + 126.0 + 10.0;
+            let effects_top = after_top + 122.0 + 10.0;
             out.push(Ledge { x0, x1, y: c1_top, radius: 16.0 });
-            out.push(Ledge { x0, x1, y: c2_top, radius: 16.0 });
-            out.push(Ledge { x0, x1, y: c3_top, radius: 16.0 });
-            out.push(Ledge { x0, x1, y: c3_top + 122.0 + 10.0, radius: 16.0 });
+            out.push(Ledge { x0, x1, y: after_top, radius: 16.0 });
+            out.push(Ledge { x0, x1, y: effects_top, radius: 16.0 });
             // Option tiles inside the "after launch" card.
             let tile_w = (m.width() - 40.0 - 20.0) / 3.0;
-            let tiles_y = c3_top + 36.0;
+            let tiles_y = after_top + 36.0;
             for i in 0..3 {
                 let tx = x0 + 20.0 + i as f32 * (tile_w + 10.0);
                 out.push(Ledge {

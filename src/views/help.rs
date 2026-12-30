@@ -36,19 +36,19 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
     let steps: [(&str, &str); 4] = [
         (
             "Проверьте путь к игре",
-            "Убедитесь, что в настройках указан именно MiStrike.exe. Лаунчер запускает игру из папки, где лежит этот файл.",
+            "Откройте настройки и убедитесь, что указана правильная папка с игрой.",
         ),
         (
-            "Очистите параметры запуска",
-            "Если игра закрывается сразу после старта, удалите дополнительные аргументы командной строки в настройках.",
+            "Восстановите игру",
+            "Если игра перестала запускаться, откройте меню «…» на главной и выберите «Восстановить».",
         ),
         (
-            "Запустите игру напрямую",
-            "Откройте папку с игрой и запустите MiStrike.exe вручную. Если ошибка повторяется, причина в самой игре.",
+            "Запустите игру вручную",
+            "Откройте папку с игрой и попробуйте запустить MiStrike без лаунчера. Если ошибка повторяется, причина в самой игре.",
         ),
         (
-            "Проверьте права доступа",
-            "Если игра находится в защищённой системной папке, попробуйте запустить лаунчер от имени администратора.",
+            "Перезапустите лаунчер",
+            "Полностью закройте лаунчер, в том числе из системного трея, и откройте его снова.",
         ),
     ];
 
@@ -92,7 +92,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         &p,
         Pos2::new(callout.left() + 47.0, callout.center().y),
         Align2::LEFT_CENTER,
-        "Лаунчер не изменяет файлы игры. Если MiStrike.exe запускается вручную, но не из лаунчера, проверьте путь и аргументы запуска.",
+        "Лаунчер не изменяет файлы игры. Если игра запускается вручную, но не из лаунчера, проверьте путь к игре в настройках.",
         text(11.9),
         Color32::from_rgb(181, 181, 187),
         0.05,
@@ -119,7 +119,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         app.navigate_to(Page::Settings, &ctx, pos);
     }
     let check_rect = Rect::from_min_size(Pos2::new(go_settings.right() + 10.0, btn_y), vec2(200.0, btn_h));
-    let b2 = Button::new("help_check", "Проверить файл")
+    let b2 = Button::new("help_check", "Проверить игру")
         .icon(Icon::Refresh)
         .variant(ButtonVariant::Secondary)
         .font_size(14.2)
@@ -199,18 +199,26 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         None,
     );
 
-    // ---- Right column: files ---------------------------------------------
+    // ---- Right column: folders -------------------------------------------
     let files = Rect::from_min_size(Pos2::new(right_x, hot.bottom() + 14.0), vec2(right_w, height - hot_h - 14.0));
     fx::card(&p, files, 16.0, card_fill());
-    card_label(&p, files, Icon::Folder, "Файлы лаунчера");
+    card_label(&p, files, Icon::Folder, "Папки");
 
     let inner_x = files.left() + 20.0;
     let inner_w = files.width() - 40.0;
 
-    paint_text(&p, Pos2::new(inner_x, files.top() + 44.0), Align2::LEFT_CENTER, "Файл настроек", text(11.2), DIM, 0.05, f32::INFINITY, None);
-    let box1 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 54.0), vec2(inner_w, 34.0));
-    path_box(&p, box1, &app.settings_path.display().to_string());
-    let btn1 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 94.0), vec2(inner_w, 34.0));
+    paint_text(
+        &p,
+        Pos2::new(inner_x, files.top() + 46.0),
+        Align2::LEFT_TOP,
+        "Откройте нужную папку, чтобы быстро найти игру или файлы настроек.",
+        text(11.6),
+        MUTED,
+        0.03,
+        inner_w,
+        Some(16.8),
+    );
+    let btn1 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 92.0), vec2(inner_w, 38.0));
     let open_cfg = Button::new("open_settings_folder", "Открыть папку настроек")
         .icon(Icon::Folder)
         .font_size(13.4)
@@ -221,11 +229,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         app.open_settings_folder(&ctx, pos);
     }
 
-    paint_text(&p, Pos2::new(inner_x, files.top() + 144.0), Align2::LEFT_CENTER, "Папка с игрой", text(11.2), DIM, 0.05, f32::INFINITY, None);
-    let game_dir = settings::file_parent_display(&settings::clean_path(&app.settings.game_path));
-    let box2 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 154.0), vec2(inner_w, 34.0));
-    path_box(&p, box2, &game_dir);
-    let btn2 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 194.0), vec2(inner_w, 34.0));
+    let btn2 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 140.0), vec2(inner_w, 38.0));
     let open_game = Button::new("help_open_game_folder", "Открыть папку с игрой")
         .icon(Icon::External)
         .font_size(13.4)
@@ -236,7 +240,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         app.open_game_folder(&ctx, pos);
     }
 
-    let note_y = files.bottom() - 18.0;
+    let note_y = files.bottom() - 20.0;
     icons::status_dot(&p, Pos2::new(inner_x + 3.0, note_y), 2.6, GREEN, app.time, 0.7, false, 0.0);
     paint_text(
         &p,
@@ -266,18 +270,3 @@ fn card_label(p: &egui::Painter, card: Rect, icon: Icon, text: &str) {
     );
 }
 
-fn path_box(p: &egui::Painter, rect: Rect, path: &str) {
-    p.rect_filled(rect, cr(9.0), Color32::from_rgb(11, 11, 13));
-    let text = ellipsize_middle(p, path, medium(11.8), rect.width() - 24.0);
-    paint_text(
-        p,
-        Pos2::new(rect.left() + 12.0, rect.center().y - 0.5),
-        Align2::LEFT_CENTER,
-        &text,
-        medium(11.8),
-        INK_SOFT,
-        0.05,
-        f32::INFINITY,
-        None,
-    );
-}

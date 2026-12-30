@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use std::time::SystemTime;
 
 pub const APP_NAME: &str = "TheButcherLauncher";
-pub const APP_VERSION: &str = "1.11.1";
+pub const APP_VERSION: &str = "1.11.2";
 pub const SETTINGS_DIR_NAME: &str = "TheButcherLauncher";
 
 /// Built-in Discord Application ID of TheButcherLauncher.
@@ -628,11 +628,11 @@ impl PathCheck {
     pub fn help_text(&self) -> &'static str {
         match self {
             PathCheck::Valid(_) => "",
-            PathCheck::Empty => "Укажите полный путь к файлу MiStrike.exe.",
-            PathCheck::Missing => "Файл не найден. Укажите путь к MiStrike.exe или нажмите «Найти».",
-            PathCheck::NotFile => "Указанный путь ведёт к папке, а не к исполняемому файлу.",
-            PathCheck::NotExe => "Выберите исполняемый файл с расширением .exe.",
-            PathCheck::NoAccess => "Нет доступа к файлу. Проверьте права или выберите другой путь.",
+            PathCheck::Empty => "Укажите путь к игре MiStrike.",
+            PathCheck::Missing => "Игра не найдена. Укажите путь к игре или нажмите «Найти».",
+            PathCheck::NotFile => "Укажите путь к самой игре, а не к папке.",
+            PathCheck::NotExe => "Выберите файл игры MiStrike.",
+            PathCheck::NoAccess => "Нет доступа к файлу. Выберите другой путь.",
         }
     }
 

@@ -3,7 +3,6 @@
 use crate::app::*;
 use crate::fx::{clamp01, ease_in_out_cubic, ease_out_back, ease_out_cubic};
 use crate::icons::{self, Icon};
-use crate::settings::{self, APP_VERSION};
 use crate::theme::*;
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, Pos2, Rect, Sense, Ui, ViewportCommand, vec2,
@@ -105,17 +104,6 @@ pub fn sidebar(app: &mut LauncherApp, ui: &mut Ui, _full: Rect) {
         bold(15.0),
         INK,
         -0.2,
-        f32::INFINITY,
-        None,
-    );
-    paint_text(
-        &p,
-        Pos2::new(tile.right() + 11.0, tile.top() + 28.0),
-        Align2::LEFT_CENTER,
-        &format!("v{APP_VERSION}"),
-        medium(10.5),
-        MUTED,
-        0.2,
         f32::INFINITY,
         None,
     );
@@ -326,22 +314,9 @@ pub fn game_menu(app: &mut LauncherApp, ui: &mut Ui, full: Rect) {
             f32::INFINITY,
             None,
         );
-        let clean = settings::clean_path(&app.settings.game_path);
-        let path_text = ellipsize_middle(&p, &clean, text(11.0), menu_w - 32.0);
         paint_text(
             &p,
-            Pos2::new(panel.left() + 16.0, panel.top() + 42.0),
-            Align2::LEFT_TOP,
-            &path_text,
-            text(11.0),
-            Color32::from_rgb(170, 174, 184),
-            0.02,
-            f32::INFINITY,
-            None,
-        );
-        paint_text(
-            &p,
-            Pos2::new(panel.left() + 16.0, panel.top() + 60.0),
+            Pos2::new(panel.left() + 16.0, panel.top() + 46.0),
             Align2::LEFT_TOP,
             "Файлы игры будут удалены без возможности отмены.",
             text(11.2),

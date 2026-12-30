@@ -2,11 +2,10 @@
 //! Opened only from the Home squad panel.
 
 use crate::app::*;
-use crate::icons::{self, Icon};
 use crate::theme::*;
 use crate::views::friends::ellipsize_chars;
 use crate::views::home::squad_panel_rect;
-use eframe::egui::{self, Align2, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, vec2};
+use eframe::egui::{Align2, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, vec2};
 
 const ROW_H: f32 = 42.0;
 const PANEL_W: f32 = 424.0;
@@ -41,21 +40,16 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, full: Rect) {
     let state = app.friends.clone();
     let busy = app.friends_busy;
     let loaded = app.friends_loaded;
-    let error = app.friends_error.clone();
+    let has_error = app.friends_error.is_some();
 
     let mut rows: Vec<Row> = Vec::new();
 
     // Incoming play invitations first.
     for friend in &state.incoming_play_invites {
         let name = friend.display_name();
-        let code = if friend.is_hosting_relay() {
-            friend.join_code.trim().to_owned()
-        } else {
-            String::new()
-        };
         rows.push(Row {
             label: format!("Присоединиться — {}", ellipsize_chars(&name, 26)),
-            hint: if code.is_empty() { "Приглашение".to_owned() } else { format!("Код {code}") },
+            hint: "Приглашение".to_owned(),
             action: Some(MenuAction::Respond(friend.id.clone(), true)),
             enabled: !busy,
             danger: false,
@@ -79,9 +73,9 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, full: Rect) {
         b_on.cmp(&a_on)
             .then_with(|| a.display_name().to_lowercase().cmp(&b.display_name().to_lowercase()))
     });
-    if let Some(err) = error {
+    if has_error {
         rows.push(Row {
-            label: format!("Ошибка друзей: {}", ellipsize_chars(&err, 34)),
+            label: "Не удалось загрузить друзей".to_owned(),
             hint: String::new(),
             action: None,
             enabled: false,
@@ -100,7 +94,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, full: Rect) {
     } else if friends.is_empty() {
         rows.push(Row {
             label: "Пока нет друзей — открыть чаты".to_owned(),
-            hint: "TheButcherID".to_owned(),
+            hint: "Открыть".to_owned(),
             action: Some(MenuAction::OpenChats),
             enabled: true,
             danger: false,

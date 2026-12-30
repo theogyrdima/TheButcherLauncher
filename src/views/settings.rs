@@ -41,7 +41,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
             input_rect,
             "game_path_input",
             &mut app.settings.game_path,
-            r"Путь к MiStrike.exe, например D:\MiStrikeBuild\MiStrikeRelease\MiStrike.exe",
+            "Путь к игре MiStrike",
             now_time,
             invalid,
             false,
@@ -69,18 +69,13 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
 
     let status_y = c1.top() + 96.0;
     match &app.check {
-        PathCheck::Valid(file) => {
+        PathCheck::Valid(_) => {
             icons::draw_icon(&p, Icon::Check, Pos2::new(c1.left() + 30.0, status_y), 13.0, GREEN);
-            let modified = file
-                .modified
-                .map(|d| format!(" · изменён {}", d.format("%d.%m.%Y")))
-                .unwrap_or_default();
-            let status_line = format!("{}{}", settings::format_size(file.size_bytes), modified);
             paint_text(
                 &p,
                 Pos2::new(c1.left() + 43.0, status_y),
                 Align2::LEFT_CENTER,
-                &status_line,
+                "Игра найдена",
                 text(12.2),
                 mix(GREEN, WHITE, 0.45),
                 0.05,
@@ -107,50 +102,8 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         }
     }
 
-    // ---- Card 2: launch arguments (104 px) --------------------------------
-    let c2 = Rect::from_min_size(Pos2::new(rect.left(), c1.bottom() + 10.0), vec2(rect.width(), 104.0));
-    fx::card(&p, c2, 16.0, card_fill());
-    card_label(&p, c2, Icon::Settings, "Параметры запуска");
-
-    let args_rect = Rect::from_min_size(Pos2::new(c2.left() + 20.0, c2.top() + 36.0), vec2(c2.width() - 40.0, 38.0));
-    let args_invalid = app.launch_args_error.is_some();
-    let args_changed = {
-        let resp = widgets::text_input(
-            ui,
-            args_rect,
-            "launch_args_input",
-            &mut app.settings.launch_args,
-            "Например: -screen-fullscreen 1 -popupwindow",
-            now_time,
-            args_invalid,
-            false,
-        );
-        resp.changed()
-    };
-    if args_changed {
-        app.on_settings_changed();
-    }
-
-    let help_y = c2.top() + 88.0;
-    if let Some(err) = &app.launch_args_error {
-        icons::draw_icon(&p, Icon::Alert, Pos2::new(c2.left() + 29.0, help_y), 12.5, ERROR);
-        paint_text(&p, Pos2::new(c2.left() + 41.0, help_y), Align2::LEFT_CENTER, err, text(11.8), ERROR, 0.05, f32::INFINITY, None);
-    } else {
-        paint_text(
-            &p,
-            Pos2::new(c2.left() + 20.0, help_y),
-            Align2::LEFT_CENTER,
-            "Аргументы передаются в MiStrike.exe. Оставьте поле пустым, если они не нужны.",
-            text(11.8),
-            DIM,
-            0.05,
-            f32::INFINITY,
-            None,
-        );
-    }
-
-    // ---- Card 3: after launch (122 px) ------------------------------------
-    let c3 = Rect::from_min_size(Pos2::new(rect.left(), c2.bottom() + 10.0), vec2(rect.width(), 122.0));
+    // ---- Card 2: after launch (122 px) ------------------------------------
+    let c3 = Rect::from_min_size(Pos2::new(rect.left(), c1.bottom() + 10.0), vec2(rect.width(), 122.0));
     fx::card(&p, c3, 16.0, card_fill());
     card_label(&p, c3, Icon::Play, "После запуска игры");
     paint_text(
@@ -179,7 +132,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         }
     }
 
-    // ---- Card 4: festive effects + Discord + autostart (164 px, 3 cols) ---
+    // ---- Card 3: festive effects + Discord + autostart (164 px, 3 cols) ---
     let c4 = Rect::from_min_size(Pos2::new(rect.left(), c3.bottom() + 10.0), vec2(rect.width(), 164.0));
     fx::card(&p, c4, 16.0, card_fill());
     let third = c4.width() / 3.0;
@@ -227,7 +180,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
     let mx = sep1 + 14.0;
     let col2_w = sep2 - mx - 14.0;
     icon_dot(&p, Pos2::new(mx + 8.0, row_y), if app.settings.discord_rpc { VIOLET } else { MUTED }, Icon::Discord);
-    paint_text(&p, Pos2::new(mx + 26.0, row_y - 0.5), Align2::LEFT_CENTER, "Discord Rich Presence", semibold(14.0), INK, 0.05, f32::INFINITY, None);
+    paint_text(&p, Pos2::new(mx + 26.0, row_y - 0.5), Align2::LEFT_CENTER, "Статус в Discord", semibold(14.0), INK, 0.05, f32::INFINITY, None);
     let sw2 = Rect::from_min_size(Pos2::new(sep2 - 14.0 - 44.0, row_y - 13.0), vec2(44.0, 26.0));
     if widgets::switch(ui, sw2, "discord_switch", app.settings.discord_rpc).clicked() {
         app.settings.discord_rpc = !app.settings.discord_rpc;
@@ -236,15 +189,15 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
 
     let sy = c4.top() + 62.0;
     let (col, status_label, spinner): (Color32, String, bool) = if !app.settings.discord_rpc {
-        (MUTED, "Rich Presence выключен".to_owned(), false)
+        (MUTED, "Выключен".to_owned(), false)
     } else {
         match &app.discord.state {
-            DiscordState::Connected => (GREEN, "Подключено · статус виден в Discord".to_owned(), false),
-            DiscordState::Connecting => (AMBER, "Подключение к Discord…".to_owned(), true),
-            DiscordState::NoAppId => (MUTED, "Не подключено".to_owned(), false),
-            DiscordState::NoDiscord => (AMBER, "Discord не запущен · ждём".to_owned(), false),
-            DiscordState::Disabled => (MUTED, "Rich Presence выключен".to_owned(), false),
-            DiscordState::Error(e) => (ERROR, format!("Ошибка Discord: {e}"), false),
+            DiscordState::Connected => (GREEN, "Подключено".to_owned(), false),
+            DiscordState::Connecting => (AMBER, "Подключение…".to_owned(), true),
+            DiscordState::NoAppId => (MUTED, "Недоступно".to_owned(), false),
+            DiscordState::NoDiscord => (AMBER, "Discord не запущен".to_owned(), false),
+            DiscordState::Disabled => (MUTED, "Выключен".to_owned(), false),
+            DiscordState::Error(_) => (ERROR, "Не удалось подключиться".to_owned(), false),
         }
     };
     if spinner {
@@ -259,7 +212,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         &p,
         Pos2::new(mx, c4.top() + 84.0),
         Align2::LEFT_TOP,
-        "Application ID уже встроен. Запустите Discord — статус появится автоматически.",
+        "Показывайте друзьям, во что вы играете.",
         text(11.2),
         Color32::from_rgb(153, 153, 160),
         0.05,

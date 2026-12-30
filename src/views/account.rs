@@ -4,7 +4,7 @@
 //! Follows the black-and-white non-Home theme: near-black cards over the acrylic
 //! backdrop, opaque white buttons with dark labels, no accent colour.
 
-use crate::account::{self, AccountProfile, Provider, SignInPhase};
+use crate::account::{AccountProfile, Provider, SignInPhase};
 use crate::app::*;
 use crate::fx;
 use crate::icons::{self, Icon};
@@ -14,7 +14,7 @@ use crate::widgets::{Button, ButtonVariant};
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Stroke, StrokeKind, Ui, vec2};
 
 const MAIN_CARD_H: f32 = 236.0;
-const AUX_CARD_H: f32 = 224.0;
+const AUX_CARD_H: f32 = 190.0;
 const CARD_GAP: f32 = 12.0;
 
 fn card_fill() -> Color32 {
@@ -100,7 +100,7 @@ fn profile_unavailable_card(p: &egui::Painter, c: Rect) {
         p,
         Pos2::new(c.center().x, c.top() + 118.0),
         Align2::CENTER_CENTER,
-        "Карточка профиля недоступна",
+        "Профиль недоступен",
         bold(22.0),
         INK,
         -0.3,
@@ -111,7 +111,7 @@ fn profile_unavailable_card(p: &egui::Painter, c: Rect) {
         p,
         Pos2::new(c.center().x, c.top() + 152.0),
         Align2::CENTER_CENTER,
-        "Для встроенной карточки нужен Microsoft Edge WebView2 Runtime. Установите его и перезапустите лаунчер.",
+        "Не удалось загрузить карточку профиля. Перезапустите лаунчер или попробуйте позже.",
         text(13.5),
         MUTED,
         0.02,
@@ -190,17 +190,6 @@ fn format_sync_time(ts: i64) -> String {
 
 fn progress_card(_app: &mut LauncherApp, _ui: &mut Ui, p: &egui::Painter, c: Rect) {
     card_label(p, c, Icon::Refresh, "Прогресс и настройки в аккаунте");
-    paint_text(
-        p,
-        Pos2::new(c.right() - 20.0, c.top() + 24.0),
-        Align2::RIGHT_CENTER,
-        "TheButcherID",
-        medium(11.6),
-        MUTED,
-        0.08,
-        f32::INFINITY,
-        None,
-    );
 
     let status_y = c.top() + 82.0;
     let icon_x = c.left() + 30.0;
@@ -237,8 +226,8 @@ fn progress_card(_app: &mut LauncherApp, _ui: &mut Ui, p: &egui::Painter, c: Rec
         ProgressState::Busy(op) => {
             icons::spinner(p, Pos2::new(icon_x, status_y), 5.0, 1.8, _app.time * 320.0, WHITE);
             let label = match op {
-                ProgressOp::AutoLink => "Синхронизация с TheButcherID…",
-                ProgressOp::Upload => "Сохраняем прогресс в аккаунт…",
+                ProgressOp::AutoLink => "Синхронизация…",
+                ProgressOp::Upload => "Сохраняем прогресс…",
             };
             paint_text(
                 p,
@@ -255,10 +244,10 @@ fn progress_card(_app: &mut LauncherApp, _ui: &mut Ui, p: &egui::Painter, c: Rec
         ProgressState::Synced { at, kind } => {
             let text = match kind {
                 SyncDisplay::Uploaded => {
-                    format!("Прогресс сохранён в аккаунт · {}", format_sync_time(*at))
+                    format!("Прогресс сохранён · {}", format_sync_time(*at))
                 }
                 SyncDisplay::Downloaded => {
-                    format!("Прогресс загружен из аккаунта · {}", format_sync_time(*at))
+                    format!("Прогресс загружен · {}", format_sync_time(*at))
                 }
                 SyncDisplay::InSync => {
                     format!("Прогресс синхронизирован · {}", format_sync_time(*at))
@@ -277,18 +266,17 @@ fn progress_card(_app: &mut LauncherApp, _ui: &mut Ui, p: &egui::Painter, c: Rec
                 None,
             );
         }
-        ProgressState::Error(err) => {
+        ProgressState::Error(_) => {
             icons::draw_icon(p, Icon::Alert, Pos2::new(icon_x, status_y), 14.0, ERROR);
-            let msg = ellipsize_end(p, err, medium(12.4), max_w);
             paint_text(
                 p,
                 Pos2::new(text_x, status_y - 0.5),
                 Align2::LEFT_CENTER,
-                &msg,
+                "Не удалось синхронизировать прогресс",
                 medium(12.4),
                 ERROR,
                 0.04,
-                f32::INFINITY,
+                max_w,
                 None,
             );
         }
@@ -298,25 +286,12 @@ fn progress_card(_app: &mut LauncherApp, _ui: &mut Ui, p: &egui::Painter, c: Rec
         p,
         Pos2::new(c.left() + 24.0, c.top() + 112.0),
         Align2::LEFT_TOP,
-        "Прогресс MiStrike и переносимые настройки лаунчера хранятся в вашем аккаунте TheButcherID. Синхронизация идёт сама: при входе, при открытии этого раздела и после выхода из игры лаунчер сам определяет, что загрузить, а что сохранить.",
-        text(11.8),
+        "Прогресс игры и ваши настройки сохраняются в аккаунте. Синхронизация происходит автоматически.",
+        text(12.2),
         Color32::from_rgb(160, 161, 167),
         0.04,
         c.width() - 48.0,
-        Some(17.5),
-    );
-
-    icons::draw_icon(p, Icon::Info, Pos2::new(icon_x, c.bottom() - 24.0), 13.0, DIM);
-    paint_text(
-        p,
-        Pos2::new(c.left() + 44.0, c.bottom() - 24.5),
-        Align2::LEFT_CENTER,
-        "Аватар, имя и @username подтягиваются из профиля TheButcherID.",
-        text(11.2),
-        DIM,
-        0.04,
-        max_w,
-        None,
+        Some(18.0),
     );
 }
 
@@ -330,7 +305,7 @@ fn signed_out_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rec
 
     paint_text(
         p,
-        Pos2::new(left, c.top() + 64.0),
+        Pos2::new(left, c.top() + 38.0),
         Align2::LEFT_TOP,
         "Войдите в TheButcherID",
         bold(26.0),
@@ -341,7 +316,7 @@ fn signed_out_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rec
     );
     paint_text(
         p,
-        Pos2::new(left, c.top() + 108.0),
+        Pos2::new(left, c.top() + 78.0),
         Align2::LEFT_TOP,
         "Откроется браузер TheButcherID. Войдите через Google или Telegram и разрешите доступ — профиль, настройки и прогресс появятся в лаунчере.",
         text(13.2),
@@ -351,8 +326,8 @@ fn signed_out_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rec
         Some(19.5),
     );
 
-    let btn_y = c.top() + 174.0;
-    let btn_h = 46.0;
+    let btn_y = c.top() + 144.0;
+    let btn_h = 44.0;
     let login_rect = Rect::from_min_size(Pos2::new(left, btn_y), vec2(306.0, btn_h));
 
     let login = Button::new("account_thebutcherid", "Войти через TheButcherID")
@@ -366,7 +341,7 @@ fn signed_out_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rec
     }
 
     // Status line under the buttons: last error or a short hint.
-    let status_y = c.top() + 248.0;
+    let status_y = c.top() + 206.0;
     if let Some(err) = &app.account_error {
         let msg = ellipsize_end(p, err, medium(12.0), 640.0);
         icons::draw_icon(p, Icon::Alert, Pos2::new(left + 8.0, status_y), 14.0, ERROR);
@@ -397,7 +372,7 @@ fn signed_out_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rec
     }
 
     // Right-hand illustration: account disc with the two providers.
-    let center = Pos2::new(c.right() - 124.0, c.top() + 158.0);
+    let center = Pos2::new(c.right() - 124.0, c.top() + 118.0);
     p.circle_filled(center, 64.0, icon_disc_fill());
     icons::draw_icon(p, Icon::Account, center + vec2(0.0, -1.0), 52.0, INK_SOFT);
 
@@ -430,7 +405,7 @@ fn waiting_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) 
     };
     paint_text(
         p,
-        Pos2::new(left, c.top() + 64.0),
+        Pos2::new(left, c.top() + 38.0),
         Align2::LEFT_TOP,
         &title,
         bold(26.0),
@@ -452,12 +427,12 @@ fn waiting_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) 
             }
         }
         SignInPhase::Exchanging => {
-            "Проверяем ответ TheButcherID и загружаем профиль. Это займёт пару секунд.".to_owned()
+            "Завершаем вход и загружаем профиль. Это займёт пару секунд.".to_owned()
         }
     };
     paint_text(
         p,
-        Pos2::new(left, c.top() + 108.0),
+        Pos2::new(left, c.top() + 76.0),
         Align2::LEFT_TOP,
         &desc,
         text(13.2),
@@ -467,7 +442,7 @@ fn waiting_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) 
         Some(19.5),
     );
 
-    let btn_y = c.top() + 190.0;
+    let btn_y = c.top() + 144.0;
     let btn_h = 44.0;
     let reopen_rect = Rect::from_min_size(Pos2::new(left, btn_y), vec2(222.0, btn_h));
     let cancel_rect = Rect::from_min_size(Pos2::new(left + 234.0, btn_y), vec2(150.0, btn_h));
@@ -492,7 +467,7 @@ fn waiting_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) 
         app.cancel_account_sign_in();
     }
 
-    let status_y = c.top() + 258.0;
+    let status_y = c.top() + 206.0;
     if let Some(err) = &app.account_error {
         let msg = ellipsize_end(p, err, medium(12.0), 640.0);
         icons::draw_icon(p, Icon::Alert, Pos2::new(left + 8.0, status_y), 14.0, ERROR);
@@ -515,7 +490,7 @@ fn waiting_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) 
             Align2::LEFT_CENTER,
             match phase {
                 SignInPhase::Waiting => "Ожидаем подтверждение в браузере…",
-                SignInPhase::Exchanging => "Обмениваем код на профиль…",
+                SignInPhase::Exchanging => "Завершаем вход…",
             },
             text(12.0),
             MUTED,
@@ -526,7 +501,7 @@ fn waiting_card(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, c: Rect) 
     }
 
     // Right-hand visual: provider glyph inside a rotating spinner arc.
-    let center = Pos2::new(c.right() - 124.0, c.top() + 162.0);
+    let center = Pos2::new(c.right() - 124.0, c.top() + 118.0);
     p.circle_filled(center, 64.0, icon_disc_fill());
     let provider_icon = provider_icon(provider);
     icons::draw_icon(p, provider_icon, center + vec2(0.0, 0.0), 48.0, INK_SOFT);
@@ -586,8 +561,8 @@ fn setup_card(_app: &mut LauncherApp, _ui: &mut Ui, p: &egui::Painter, c: Rect) 
             "Войдите удобным способом и разрешите доступ лаунчеру.",
         ),
         (
-            "Облако аккаунта",
-            "Настройки, прогресс и настройки игр сохраняются в TheButcherID.",
+            "Синхронизация",
+            "Настройки и прогресс игр сохраняются в вашем аккаунте.",
         ),
     ];
     let mut y = c.top() + 62.0;
@@ -629,18 +604,6 @@ fn setup_card(_app: &mut LauncherApp, _ui: &mut Ui, p: &egui::Painter, c: Rect) 
         );
         y += 48.0;
     }
-    let server_line = format!("Сервер: {}", account::thebutcherid_base_url());
-    paint_text(
-        p,
-        Pos2::new(c.left() + 24.0, c.bottom() - 22.0),
-        Align2::LEFT_CENTER,
-        &ellipsize_end(p, &server_line, text(11.2), c.width() - 48.0),
-        text(11.2),
-        DIM,
-        0.04,
-        f32::INFINITY,
-        None,
-    );
 }
 
 // ---------------------------------------------------------------------------

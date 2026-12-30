@@ -276,7 +276,7 @@ fn friend_label(friend: &FriendProfile) -> String {
 
 fn friend_status_line(friend: &FriendProfile) -> String {
     if friend.is_hosting_relay() {
-        return format!("Комната открыта · код {}", friend.join_code.trim());
+        return "Комната открыта".to_owned();
     }
     if friend.presence_online && matches!(friend.presence_state.as_str(), "in_game" | "joined") {
         return "Играет в MiStrike".to_owned();
@@ -361,36 +361,25 @@ fn draw_chat_embed(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, conten
     );
     let center = Pos2::new(content.center().x, content.center().y - 10.0);
     let failed = app.chat_embed.failed || disabled;
-    let error = app.chat_embed.error.clone();
-    if failed || error.is_some() {
+    let has_error = app.chat_embed.error.is_some();
+    if failed || has_error {
         draw_chat_icon(p, center + vec2(0.0, -30.0), 28.0, MUTED);
         paint_text(
             p,
             center + vec2(0.0, 10.0),
             Align2::CENTER_CENTER,
-            if failed && error.is_none() {
-                "Встроенный раздел чатов недоступен"
-            } else {
-                "Не удалось открыть чаты TheButcherID"
-            },
+            "Чаты недоступны",
             semibold(16.5),
             INK,
             -0.2,
             content.width() - 80.0,
             None,
         );
-        let detail = error.unwrap_or_else(|| {
-            if failed {
-                "Для страницы чатов нужен Microsoft Edge WebView2 Runtime. Установите его и перезапустите лаунчер.".to_owned()
-            } else {
-                "Проверьте подключение к интернету и попробуйте ещё раз.".to_owned()
-            }
-        });
         paint_text(
             p,
             center + vec2(0.0, 38.0),
             Align2::CENTER_CENTER,
-            &detail,
+            "Не удалось загрузить чаты. Проверьте подключение к интернету и попробуйте ещё раз.",
             text(12.2),
             MUTED,
             0.02,
@@ -420,7 +409,7 @@ fn draw_chat_embed(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, conten
             p,
             center + vec2(0.0, 10.0),
             Align2::CENTER_CENTER,
-            "Загрузка чатов TheButcherID…",
+            "Загрузка чатов…",
             medium(13.2),
             MUTED,
             0.02,

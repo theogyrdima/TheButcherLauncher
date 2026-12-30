@@ -107,7 +107,7 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
     // Description and meta line.
     let (desc, meta_line) = match state {
         UiLaunchState::Starting => (
-            "MiStrike запускается…\nПодготовка игрового окна.".to_owned(),
+            "MiStrike запускается…\nСкоро откроется игровое окно.".to_owned(),
             "Ожидайте, идёт запуск".to_owned(),
         ),
         UiLaunchState::Running => (
@@ -116,35 +116,20 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
         ),
         UiLaunchState::Idle => {
             if valid {
-                if let Some(manifest) = &app.available_update {
-                    let local = crate::game_update::installed_version();
-                    let current = if local.is_empty() {
-                        "неизвестна".to_owned()
-                    } else {
-                        local
-                    };
+                if app.available_update.is_some() {
                     (
-                        format!(
-                            "Доступно обновление MiStrike {}.\nНажмите «Обновить», чтобы установить его.",
-                            manifest.clean_version()
-                        ),
-                        format!("Текущая версия: {current} · новая: {}", manifest.clean_version()),
+                        "Доступно обновление MiStrike.\nНажмите «Обновить», чтобы установить его.".to_owned(),
+                        "Доступно обновление".to_owned(),
                     )
                 } else {
-                    let file = app.check.file();
-                    let size = file.map(|f| settings::format_size(f.size_bytes)).unwrap_or_default();
-                    let modified = file
-                        .and_then(|f| f.modified)
-                        .map(|d| format!(" · {}", d.format("%d.%m.%Y")))
-                        .unwrap_or_default();
                     (
-                        "Локальная сборка готова к запуску.\nОдин клик — и вы уже в игре.".to_owned(),
-                        format!("Локальная сборка · {size}{modified}"),
+                        "Игра готова к запуску.\nОдин клик — и вы уже в игре.".to_owned(),
+                        "MiStrike установлена".to_owned(),
                     )
                 }
             } else {
                 (
-                    "Локальная сборка не найдена.\nНажмите «Установить игру» и выберите папку для установки.".to_owned(),
+                    "Игра не установлена.\nНажмите «Установить игру» и выберите папку для установки.".to_owned(),
                     "Игра не установлена".to_owned(),
                 )
             }
@@ -324,7 +309,6 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
             vec2(392.0, 84.0),
         );
         p.rect_filled(panel, cr(14.0), Color32::from_rgba_unmultiplied(22, 14, 21, 214));
-        let ver = dl.manifest.clean_version();
         let (title, right): (String, String) = match dl.phase {
             DownloadPhase::Downloading => {
                 let pct = if dl.total > 0 {
@@ -335,9 +319,9 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
                 } else {
                     String::new()
                 };
-                (format!("Загрузка MiStrike {ver}"), pct)
+                ("Загрузка MiStrike".to_owned(), pct)
             }
-            DownloadPhase::Extracting => (format!("Установка MiStrike {ver}"), "Распаковка…".to_owned()),
+            DownloadPhase::Extracting => ("Установка MiStrike".to_owned(), "Подготовка…".to_owned()),
         };
         paint_text(
             &p,
@@ -392,23 +376,8 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
             }
         }
         let info = match dl.phase {
-            DownloadPhase::Downloading => {
-                let got = dl.received as f32 / (1024.0 * 1024.0);
-                let mut s = if dl.total > 0 {
-                    format!(
-                        "{:.1} / {:.1} МБ",
-                        got,
-                        dl.total as f32 / (1024.0 * 1024.0)
-                    )
-                } else {
-                    format!("{:.1} МБ", got)
-                };
-                if dl.speed_bps > 1.0 {
-                    s.push_str(&format!(" · {:.1} МБ/с", dl.speed_bps / (1024.0 * 1024.0)));
-                }
-                s
-            }
-            DownloadPhase::Extracting => "Распаковка файлов игры…".to_owned(),
+            DownloadPhase::Downloading => "Скачиваем игру…".to_owned(),
+            DownloadPhase::Extracting => "Устанавливаем игру…".to_owned(),
         };
         paint_text(
             &p,
@@ -417,22 +386,6 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
             &info,
             text(11.4),
             Color32::from_rgb(206, 196, 208),
-            0.04,
-            f32::INFINITY,
-            None,
-        );
-        let src_label = if dl.manifest.gdrive_file_id.trim().is_empty() {
-            "Загрузка"
-        } else {
-            "Google Drive"
-        };
-        paint_text(
-            &p,
-            Pos2::new(panel.right() - 16.0, panel.top() + 58.0),
-            Align2::RIGHT_CENTER,
-            src_label,
-            text(10.6),
-            Color32::from_rgb(160, 150, 166),
             0.04,
             f32::INFINITY,
             None,
@@ -652,15 +605,10 @@ fn draw_squad_panel(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, hero:
             f32::INFINITY,
             None,
         );
-        let status = if our_hosting {
-            app.coop
-                .as_ref()
-                .map(|c| format!("Лобби · {}", c.join_code.trim()))
-                .unwrap_or_default()
-        } else if let Some(host) = &host {
-            format!("Лобби · {}", host.join_code.trim())
-        } else if joined {
-            "Вы в лобби".to_owned()
+        let status = if our_hosting || joined {
+            "Вы в команде".to_owned()
+        } else if host.is_some() {
+            "Можно присоединиться".to_owned()
         } else {
             "Готово к игре".to_owned()
         };
@@ -850,7 +798,7 @@ pub fn install_dialog(app: &mut LauncherApp, ui: &mut Ui, full: Rect) {
     let ctx = ui.ctx().clone();
     let p = ui.painter().clone();
 
-    let mut install_dir = dialog.install_dir.clone();
+    let install_dir = dialog.install_dir.clone();
     let mut desktop_shortcut = dialog.desktop_shortcut;
     let mut start_menu_shortcut = dialog.start_menu_shortcut;
 
@@ -1004,33 +952,18 @@ pub fn install_dialog(app: &mut LauncherApp, ui: &mut Ui, full: Rect) {
         &p,
         Pos2::new(info.left() + 36.0, info.top() + 22.0),
         Align2::LEFT_CENTER,
-        "Файлы игры",
+        "MiStrike",
         semibold(13.2),
         WHITE,
         0.02,
         f32::INFINITY,
         None,
     );
-    let right_label = match &app.latest_manifest {
-        Some(m) => {
-            let size = if m.size > 0 {
-                settings::format_size(m.size)
-            } else {
-                String::new()
-            };
-            if size.is_empty() {
-                format!("MiStrike {}", m.clean_version())
-            } else {
-                format!("MiStrike {} · {}", m.clean_version(), size)
-            }
-        }
-        None => "MiStrike".to_owned(),
-    };
     paint_text(
         &p,
         Pos2::new(info.right() - 16.0, info.top() + 22.0),
         Align2::RIGHT_CENTER,
-        &right_label,
+        "Полная версия",
         medium(11.8),
         INK_SOFT,
         0.02,
@@ -1041,7 +974,7 @@ pub fn install_dialog(app: &mut LauncherApp, ui: &mut Ui, full: Rect) {
         &p,
         Pos2::new(info.left() + 36.0, info.top() + 48.0),
         Align2::LEFT_CENTER,
-        "Полная сборка · загрузка с Google Drive",
+        "Игра установится в выбранную папку.",
         text(11.2),
         MUTED,
         0.03,
