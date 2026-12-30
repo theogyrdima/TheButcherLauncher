@@ -1,142 +1,110 @@
 <div align="center">
 
-<h1>🎄 The Butcher Launcher 🎮</h1>
+<h1>TheButcherLauncher</h1>
 
-<h3>❄️ Единый лаунчер для всех игр от <strong>The Butcher Studios</strong> ❄️</h3>
+<h3>Зимний игровой лаунчер для <strong>MiStrike</strong> от The Butcher Studios</h3>
 
-<a href="https://github.com/theogyrdima/TheButcherLauncher"><img src="./assets/badges/repository.svg" alt="The Butcher Launcher на GitHub"></a>
-<a href="https://github.com/theogyrdima/TheButcherLauncher/releases"><img src="./assets/badges/status.svg" alt="Статус: активен"></a>
-<a href="https://github.com/theogyrdima/TheButcherLauncher/stargazers"><img src="./assets/badges/stars.svg" alt="Поставить звезду на GitHub"></a>
+<a href="https://github.com/theogyrdima/TheButcherLauncher"><img src="./assets/badges/repository.svg" alt="TheButcherLauncher на GitHub"></a>
+<a href="https://github.com/theogyrdima/TheButcherLauncher/releases/latest"><img src="./assets/badges/status.svg" alt="Статус: активен"></a>
+<a href="https://github.com/theogyrdima/TheButcherLauncher/stargazers"><img src="./assets/badges/stars.svg" alt="Звёзды на GitHub"></a>
 
-<p>❄️ 🎁 🎄 ⭐ 🎄 🎁 ❄️</p>
+<p><strong>Текущая версия: 1.11.1</strong></p>
 
 </div>
 
 ---
 
-## 🎁 Что это?
+## О лаунчере
 
-**The Butcher Launcher** — центральная точка входа во все мои игры.
+**TheButcherLauncher** — единая точка входа в игры The Butcher Studios. Лаунчер запускает и обновляет **MiStrike**, синхронизирует прогресс и настройки через **TheButcherID**, встраивает настоящие разделы MiBucks и чатов с сайта, помогает собрать команду для совместной игры и остаётся в системном трее.
 
-Вместо разных архивов, ссылок и сборщиков один лаунчер помогает найти игру,
-скачать нужную версию и запустить проект в пару кликов.
-
-- 🚀 **Быстрый запуск** — открывай игры и запускай их без лишних действий
-- 🔄 **Автообновления** — получай актуальные сборки и исправления
-- 🗂️ **Единая библиотека** — все игры собраны в одном интерфейсе
-- 🎨 **Приятный интерфейс** — лаконичный и понятный дизайн
-- 🧩 **Масштабируемость** — новый проект будет добавляться в лаунчер по мере выхода
-- 💻 **Windows-поддержка** — разработка ориентирована на Windows
-
----
-
-## 🎮 Игры в лаунчере
-
-### MiStrike
-
-**MiStrike** — фанатский онлайн-шутер во вселенной MiSide. Проект находится
-на стадии разработки, а первая публичная сборка ещё не опубликована.
-
-- 🔫 Разнообразное оружие
-- 🎯 Сетевые матчи и соревновательные режимы
-- ⚙️ Настройка графики и управления
-- 🎮 Несколько игровых режимов
-
-> MiStrike — неофициальный фанатский проект и не связан с разработчиками MiSide.
-
-📦 [Репозиторий MiStrike](https://github.com/theogyrdima/mistrike)
-
-🌐 [Страница MiStrike на itch.io](https://theogyrdima.itch.io/)
-
-В ближайшее время сюда будут добавляться новые проекты по мере их релизов.
+- **MiStrike**: запуск, установка в выбранную папку, автопроверка обновлений и кнопка «Обновить», резервные копии и восстановление файлов игры.
+- **TheButcherID**: вход через OAuth 2.0 + PKCE, автоматическая синхронизация прогресса и переносимых настроек, Discord Rich Presence.
+- **Карточка профиля**: настоящая HTML-карточка с сайта TheButcherID в WebView2 — со всеми стилями и эффектами (Classic, Gold, Noir, Diamond, Galaxy и другие), 3D-наклоном, бликами и частицами. Кнопки «Редактировать профиль» и «Выйти» с подтверждением внутри карточки.
+- **MiBucks**: встроенная страница TheButcherID (`/app/wallet`) с реальным балансом, управлением, аналитикой и историей операций.
+- **Чаты**: раздел «Чаты» в сайдбаре — это настоящая страница чатов TheButcherID (`/app/chats`) в прозрачном WebView2. Глобальный поиск пользователей, заявки в друзья, личные сообщения, непрочитанные и галочки прочтения приходят прямо с сайта; фон полностью прозрачный, в стиле лаунчера.
+- **Команда и «Играть вместе»**: компактная стеклянная панель «Команда» на «Главной». Когда вы один — окно маленькое; при появлении участников оно показывает аватары, хоста и код лобби. Кнопка **«Играть вместе»** находится только на «Главной» и открывает минималистичное меню в стиле игровых опций: приглашения, друзья, подключение к комнате и выход из команды. При запуске MiStrike все участники команды автоматически попадают в одно лобби; уже запущенная игра получает команду подключения.
+- **Уведомления**: собственные всплывающие уведомления на рабочем столе о приглашениях сыграть и завершении загрузки игры, звуки уведомлений о новых заявках в друзья и приглашениях.
+- **Автозапуск и трей**: скрытый старт в трее, иконка в системном трее, меню «Открыть / Выход».
+- **Оформление**: матовое стекло и акрил, зимний снег (1 ноября — 31 января) и гирлянда, тёмная чёрно-белая тема разделов, переназначаемые горячие клавиши.
+- **Установщик Windows**: Inno Setup, установка в `C:\Program Files\TheButcherLauncher`, ярлыки в меню «Пуск» и на рабочем столе, деинсталлятор.
 
 ---
 
-## 📥 Как установить
+## Установка
 
-### 1️⃣ Скачай лаунчер
+### Вариант 1 — установщик (рекомендуется)
 
-Перейди в раздел [**Releases**](https://github.com/theogyrdima/TheButcherLauncher/releases)
-и скачай последнюю доступную сборку **The Butcher Launcher**.
+1. Откройте [**Releases**](https://github.com/theogyrdima/TheButcherLauncher/releases/latest).
+2. Скачайте `TheButcherLauncher-Setup-1.11.1.exe`.
+3. Запустите установщик и следуйте шагам мастера.
+4. Запустите **TheButcherLauncher** с рабочего стола или из меню «Пуск».
 
-### 2️⃣ Запусти
+Установщик ставит лаунчер в `C:\Program Files\TheButcherLauncher`, создаёт ярлыки и не удаляет существующие `account.json`, `settings.json` и данные игры.
 
-Распакуй архив или установи программу — в зависимости от формата релиза —
-и открой лаунчер.
+### Вариант 2 — портативный запуск
 
-### 3️⃣ Выбирай игру
-
-Найди доступную игру в библиотеке и запусти её. Для MiStrike публичная сборка
-появится в лаунчере после выхода первой рабочей версии.
+Скачайте `TheButcherLauncher.exe` из [Releases](https://github.com/theogyrdima/TheButcherLauncher/releases/latest) и запустите без установки.
 
 ---
 
-## 🖥️ Системные требования
+## Системные требования
 
-Точные требования зависят от конкретной игры. Для самого лаунчера подойдут
-современные версии Windows и актуальная платформа запуска.
-
-| Требование | Рекомендуется |
+| Требование | Значение |
 |---|---|
-| **ОС** | Windows 10 / 11 |
-| **Память** | 4 GB ОЗУ и больше |
-| **Интернет** | Нужен для обновлений и сетевых игр |
-| **Диск** | Свободное место для лаунчера и установленных игр |
+| ОС | Windows 10 / 11 (x64) |
+| Память | 4 ГБ и выше |
+| WebView2 | Microsoft Edge WebView2 Runtime (входит в Windows 10/11; нужен для карточки профиля, MiBucks и чатов) |
+| Сеть | Интернет для входа в TheButcherID, чатов, MiBucks и обновлений |
+| Место на диске | Место под лаунчер и игру MiStrike |
 
 ---
 
-## 🛠️ Для разработчиков
+## Скриншоты
 
-Лаунчер разработан как единая оболочка для будущих проектов The Butcher Studios.
-Карточки и загрузка отдельных игр будут пополняться по мере выхода сборок.
+| Главная | Команда на «Главной» | Аккаунт |
+| --- | --- | --- |
+| ![Главная](docs/screenshots/home.png) | ![Команда](docs/screenshots/team.png) | ![Аккаунт](docs/screenshots/account.png) |
 
-Клонировать проект можно так:
+| Чаты (встроенный TheButcherID) | MiBucks (встроенный TheButcherID) | Настройки |
+| --- | --- | --- |
+| ![Чаты](docs/screenshots/friends.png) | ![MiBucks](docs/screenshots/mibucks.png) | ![Настройки](docs/screenshots/settings.png) |
 
-```bash
-git clone https://github.com/theogyrdima/TheButcherLauncher.git
-cd TheButcherLauncher
+| Помощь | Игра запущена |
+| --- | --- |
+| ![Помощь](docs/screenshots/help.png) | ![Игра запущена](docs/screenshots/running.png) |
+
+---
+
+## Сборка из исходников
+
+Нужны Rust (MSVC), Windows SDK и Inno Setup 6 для установщика.
+
+```powershell
+cargo build --release
+cargo run --release --example patch_resources -- target\release\TheButcherLauncher.exe assets\icon_256.png
+Copy-Item target\release\TheButcherLauncher.exe .\TheButcherLauncher.exe -Force
+
+# Установщик (Inno Setup 6)
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\TheButcherLauncher.iss
 ```
 
----
-
-## 🎄 Статус проекта
-
-- ✅ Единый лаунчер для игр
-- ✅ Библиотека доступных проектов
-- ⏳ Первая публичная сборка MiStrike
-- ⏳ Системные требования для каждой игры
-- ⏳ Автоматическое скачивание обновлений
-- ⏳ Добавление новых игр
+Подробная документация по архитектуре, интеграции с TheButcherID, флагам разработки и скриншотам — в [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
 ---
 
-## 🐛 Нашёл баг или есть идея?
+## Ссылки
 
-Просто создай [**Issue**](https://github.com/theogyrdima/TheButcherLauncher/issues)
-и опиши проблему или предложение.
-
-| Что случилось? | Что делать? |
-|---|---|
-| Лаунчер не запускается | Проверь актуальную сборку и системные требования |
-| Игра не появляется в библиотеке | Проверь, вышла ли публичная версия этой игры |
-| Обновление не устанавливается | Проверь интернет-соединение и свободное место |
-| Не запускается MiStrike | Дождись публикации рабочей сборки или создай Issue |
-
----
-
-## ⭐ Поддержка
-
-Если тебе нравится идея собирать мои игры в одном месте — поставь звёздочку ⭐
-в репозитории. Это мотивирует продолжать разработку!
+- [Репозиторий TheButcherLauncher](https://github.com/theogyrdima/TheButcherLauncher)
+- [Releases и установщик](https://github.com/theogyrdima/TheButcherLauncher/releases)
+- [Сообщить о проблеме](https://github.com/theogyrdima/TheButcherLauncher/issues)
+- [TheButcherID](https://thebutcherid.thebutcherid.workers.dev)
+- [MiStrike](https://github.com/theogyrdima/mistrike)
 
 ---
 
 <div align="center">
 
-❄️ **С Новым годом и приятной игры!** 🎄
-
-**Создано [theogyrdima](https://github.com/theogyrdima)**
-
-© 2026 The Butcher Studios
+**The Butcher Studios · 2026**
 
 </div>

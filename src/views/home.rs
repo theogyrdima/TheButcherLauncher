@@ -450,32 +450,95 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
 // Home squad / co-op group panel
 // ---------------------------------------------------------------------------
 
+pub const SQUAD_SOLO_W: f32 = 312.0;
+pub const SQUAD_SOLO_H: f32 = 68.0;
+pub const SQUAD_TEAM_W: f32 = 404.0;
+pub const SQUAD_TEAM_H: f32 = 132.0;
+
+/// Home squad panel rectangle for the current team size (compact when solo).
+pub fn squad_panel_rect(hero: Rect, count: usize) -> Rect {
+    let (w, h) = if count <= 1 {
+        (SQUAD_SOLO_W, SQUAD_SOLO_H)
+    } else {
+        (SQUAD_TEAM_W, SQUAD_TEAM_H)
+    };
+    Rect::from_min_size(
+        Pos2::new(hero.left() + HERO_PAD_X, hero.bottom() - 18.0 - h),
+        vec2(w, h),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn squad_button(
+    ui: &mut Ui,
+    p: &egui::Painter,
+    rect: Rect,
+    label: &str,
+    icon: Option<Icon>,
+    primary: bool,
+    enabled: bool,
+    id_salt: &str,
+) -> bool {
+    let id = ui.id().with(("home_squad_btn", id_salt));
+    let resp = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(id.with("h"), enabled && resp.hovered(), 0.14);
+    let radius = rect.height() * 0.5;
+    let (fill, text_color) = if primary {
+        (
+            if enabled { mix(WHITE, Color32::from_rgb(226, 226, 230), hover) } else { Color32::from_rgb(55, 55, 61) },
+            if enabled { Color32::from_rgb(15, 15, 17) } else { DIM },
+        )
+    } else {
+        (
+            Color32::from_rgba_unmultiplied(255, 255, 255, (16.0 + hover * 12.0).round() as u8),
+            if enabled { mix(INK, WHITE, hover) } else { DIM },
+        )
+    };
+    p.rect_filled(rect, cr(radius), fill);
+    if !primary {
+        p.rect_stroke(
+            rect,
+            cr(radius),
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 24)),
+            StrokeKind::Inside,
+        );
+    }
+    let font = medium(11.4);
+    let tw = text_width(p, label, font.clone(), 0.02);
+    let iw = if icon.is_some() { 17.0 } else { 0.0 };
+    let total = iw + tw;
+    let sx = rect.center().x - total * 0.5;
+    if let Some(ic) = icon {
+        icons::draw_icon(p, ic, Pos2::new(sx + 6.0, rect.center().y), 12.5, text_color);
+    }
+    paint_text(
+        p,
+        Pos2::new(sx + iw, rect.center().y - 0.5),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        text_color,
+        0.02,
+        f32::INFINITY,
+        None,
+    );
+    if enabled {
+        resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
+    } else {
+        false
+    }
+}
+
 fn draw_squad_panel(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, hero: Rect) {
     if !app.is_signed_in() || app.screenshot.is_some() || app.install_dialog.is_some() {
         return;
     }
     let ctx = ui.ctx().clone();
-    let panel = Rect::from_min_size(
-        Pos2::new(hero.left() + HERO_PAD_X, hero.bottom() - 18.0 - 146.0),
-        vec2(438.0, 146.0),
-    );
-    p.rect_filled(panel, cr(18.0), Color32::from_rgba_unmultiplied(12, 10, 16, 218));
-    p.rect_stroke(
-        panel,
-        cr(18.0),
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 30)),
-        StrokeKind::Inside,
-    );
-    // Subtle top highlight.
-    p.line_segment(
-        [
-            Pos2::new(panel.left() + 18.0, panel.top() + 1.0),
-            Pos2::new(panel.right() - 18.0, panel.top() + 1.0),
-        ],
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 28)),
-    );
-
     let team: Vec<crate::friends::FriendProfile> = app.friends.team_members().to_vec();
+    let count = team.len() + 1;
+    let panel = squad_panel_rect(hero, count);
     let my_name = app
         .account
         .as_ref()
@@ -486,347 +549,242 @@ fn draw_squad_panel(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, hero:
         .as_ref()
         .map(|a| a.avatar_gradient_index() as i64)
         .unwrap_or(0);
+    let host = team.iter().find(|f| f.is_hosting_relay()).cloned();
+    let our_hosting = app.coop.as_ref().map(|c| c.hosting_relay()).unwrap_or(false);
+    let joined = app.coop.as_ref().map(|c| c.state == "joined").unwrap_or(false);
 
-    // Header.
-    let icon_tile = Rect::from_min_size(Pos2::new(panel.left() + 14.0, panel.top() + 11.0), vec2(30.0, 30.0));
-    p.rect_filled(icon_tile, cr(10.0), Color32::from_rgba_unmultiplied(255, 255, 255, 18));
+    // Soft shadow + matte glass matching the game options menu.
+    p.rect_filled(
+        Rect::from_min_size(panel.min + vec2(0.0, 10.0), panel.size()),
+        cr(20.0),
+        Color32::from_rgba_unmultiplied(0, 0, 0, 82),
+    );
+    p.rect_filled(panel, cr(18.0), Color32::from_rgba_unmultiplied(17, 15, 21, 222));
+    p.image(
+        app.menu_glass_tex.id(),
+        panel,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        Color32::WHITE,
+    );
     p.rect_stroke(
-        icon_tile,
-        cr(10.0),
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 26)),
+        panel,
+        cr(18.0),
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 24)),
         StrokeKind::Inside,
     );
-    icons::draw_icon(p, Icon::Users, icon_tile.center(), 15.0, WHITE);
-    paint_text(
-        p,
-        Pos2::new(icon_tile.right() + 9.0, icon_tile.top() + 10.0),
-        Align2::LEFT_CENTER,
-        "Команда",
-        semibold(14.8),
-        INK,
-        -0.2,
-        f32::INFINITY,
-        None,
-    );
-    let count = team.len() + 1;
-    let count_text = count.to_string();
-    let count_w = text_width(p, &count_text, bold(10.5), 0.02) + 12.0;
-    let count_pill = Rect::from_min_size(
-        Pos2::new(icon_tile.right() + 9.0 + text_width(p, "Команда", semibold(14.8), -0.2) + 7.0, icon_tile.top() + 5.0),
-        vec2(count_w.max(20.0), 20.0),
-    );
-    p.rect_filled(count_pill, cr(10.0), Color32::from_rgba_unmultiplied(255, 255, 255, 22));
-    paint_text(
-        p,
-        count_pill.center() + vec2(0.0, -0.5),
-        Align2::CENTER_CENTER,
-        &count_text,
-        bold(10.5),
-        INK_SOFT,
-        0.02,
-        f32::INFINITY,
-        None,
-    );
 
-    // Status / actions.
-    let host = team.iter().find(|f| f.is_hosting_relay()).cloned();
-    let our_hosting = app
-        .coop
-        .as_ref()
-        .map(|c| c.hosting_relay())
-        .unwrap_or(false);
-    let joined = app
-        .coop
-        .as_ref()
-        .map(|c| c.state == "joined")
-        .unwrap_or(false);
-    let mut leave_clicked = false;
     let mut invite_clicked = false;
+    let mut leave_clicked = false;
     let mut join_clicked = false;
 
-    // Header-right button.
-    let hdr_btn_rect = Rect::from_min_size(
-        Pos2::new(panel.right() - 14.0 - 104.0, panel.top() + 11.0),
-        vec2(104.0, 30.0),
-    );
-    let (hdr_label, hdr_primary, hdr_id) = if team.is_empty() {
-        ("Пригласить", false, "home_team_invite")
-    } else {
-        ("Покинуть", false, "home_team_leave")
-    };
-    let hid = ui.id().with(hdr_id);
-    let hresp = ui.interact(hdr_btn_rect, hid, Sense::click());
-    let hh = ctx.animate_bool_with_time(hid.with("h"), hresp.hovered(), 0.14);
-    if hdr_primary {
-        p.rect_filled(hdr_btn_rect, cr(15.0), if hh > 0.004 { mix(WHITE, Color32::from_rgb(230, 230, 234), hh) } else { WHITE });
-    } else {
-        p.rect_filled(hdr_btn_rect, cr(15.0), Color32::from_rgba_unmultiplied(255, 255, 255, 18));
-        if hh > 0.004 {
-            p.rect_filled(hdr_btn_rect, cr(15.0), Color32::from_rgba_unmultiplied(255, 255, 255, (hh * 16.0).round() as u8));
-        }
-    }
     if team.is_empty() {
-        icons::draw_icon(p, Icon::Users, Pos2::new(hdr_btn_rect.left() + 17.0, hdr_btn_rect.center().y), 13.0, INK);
+        // ---- Compact solo state: one row, small window -----------------
+        let av_center = Pos2::new(panel.left() + 14.0 + 18.0, panel.center().y);
+        draw_avatar_for(
+            p,
+            av_center,
+            18.0,
+            &my_name,
+            my_gradient,
+            Some(true),
+            Color32::from_rgb(17, 15, 22),
+        );
         paint_text(
             p,
-            Pos2::new(hdr_btn_rect.left() + 28.0, hdr_btn_rect.center().y - 0.5),
+            Pos2::new(av_center.x + 27.0, panel.top() + 25.0),
             Align2::LEFT_CENTER,
-            hdr_label,
-            medium(11.8),
+            "Команда",
+            semibold(13.4),
             INK,
-            0.02,
+            -0.1,
             f32::INFINITY,
             None,
         );
-    } else {
         paint_text(
             p,
-            hdr_btn_rect.center() + vec2(0.0, -0.5),
-            Align2::CENTER_CENTER,
-            hdr_label,
-            medium(11.8),
-            Color32::from_rgb(255, 154, 149),
+            Pos2::new(av_center.x + 27.0, panel.top() + 43.0),
+            Align2::LEFT_CENTER,
+            "1 человек · только вы",
+            text(10.2),
+            MUTED,
             0.02,
             f32::INFINITY,
             None,
         );
-    }
-    if hresp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-        if team.is_empty() {
+        let btn = Rect::from_min_size(
+            Pos2::new(panel.right() - 12.0 - 136.0, panel.center().y - 16.0),
+            vec2(136.0, 32.0),
+        );
+        if squad_button(
+            ui,
+            p,
+            btn,
+            "Играть вместе",
+            Some(Icon::Gamepad),
+            false,
+            true,
+            "solo_play",
+        ) {
             invite_clicked = true;
+        }
+    } else {
+        // ---- Team state: avatars + compact actions ----------------------
+        paint_text(
+            p,
+            Pos2::new(panel.left() + 16.0, panel.top() + 21.0),
+            Align2::LEFT_CENTER,
+            "Команда",
+            semibold(13.4),
+            INK,
+            -0.1,
+            f32::INFINITY,
+            None,
+        );
+        let title_w = text_width(p, "Команда", semibold(13.4), -0.1);
+        paint_text(
+            p,
+            Pos2::new(panel.left() + 16.0 + title_w + 7.0, panel.top() + 21.5),
+            Align2::LEFT_CENTER,
+            &count.to_string(),
+            medium(10.8),
+            MUTED,
+            0.02,
+            f32::INFINITY,
+            None,
+        );
+        let status = if our_hosting {
+            app.coop
+                .as_ref()
+                .map(|c| format!("Лобби · {}", c.join_code.trim()))
+                .unwrap_or_default()
+        } else if let Some(host) = &host {
+            format!("Лобби · {}", host.join_code.trim())
+        } else if joined {
+            "Вы в лобби".to_owned()
         } else {
-            leave_clicked = true;
-        }
-    }
-
-    // Status pill in header next to title area (or free team hint).
-    let status_right = hdr_btn_rect.left() - 10.0;
-    if team.is_empty() {
-        // Hint text lives under the title row so it never collides with the count.
-    } else if our_hosting {
-        if let Some(coop) = &app.coop {
-            let label = format!("Лобби открыто · {}", coop.join_code.trim());
-            paint_text(
-                p,
-                Pos2::new(status_right, icon_tile.center().y),
-                Align2::RIGHT_CENTER,
-                &label,
-                medium(10.8),
-                Color32::from_rgb(159, 240, 183),
-                0.02,
-                220.0,
-                None,
-            );
-        }
-    } else if host.is_some() {
+            "Готово к игре".to_owned()
+        };
         paint_text(
             p,
-            Pos2::new(status_right, icon_tile.center().y),
+            Pos2::new(panel.right() - 16.0, panel.top() + 21.0),
             Align2::RIGHT_CENTER,
-            "Комната команды открыта",
-            medium(10.8),
-            Color32::from_rgb(159, 240, 183),
+            &status,
+            medium(10.4),
+            if our_hosting || host.is_some() || joined {
+                Color32::from_rgb(159, 240, 183)
+            } else {
+                MUTED
+            },
             0.02,
-            220.0,
+            f32::INFINITY,
             None,
         );
-    } else if joined {
-        paint_text(
-            p,
-            Pos2::new(status_right, icon_tile.center().y),
-            Align2::RIGHT_CENTER,
-            "Вы в лобби команды",
-            medium(10.8),
-            Color32::from_rgb(159, 240, 183),
-            0.02,
-            220.0,
-            None,
-        );
-    } else {
-        paint_text(
-            p,
-            Pos2::new(status_right, icon_tile.center().y),
-            Align2::RIGHT_CENTER,
-            "Готово к общему лобби",
-            medium(10.8),
-            MUTED,
-            0.02,
-            220.0,
-            None,
-        );
-    }
 
-    // Member row.
-    let members_top = panel.top() + 48.0;
-    let mut x = panel.left() + 17.0;
-    let cell_w = 74.0;
-    // Self first.
-    draw_avatar_for(
-        p,
-        Pos2::new(x + 17.0, members_top + 19.0),
-        18.0,
-        &my_name,
-        my_gradient,
-        Some(true),
-        Color32::from_rgb(17, 15, 22),
-    );
-    paint_text(
-        p,
-        Pos2::new(x + 17.0, members_top + 48.0),
-        Align2::CENTER_CENTER,
-        "Вы",
-        medium(10.2),
-        INK_SOFT,
-        0.01,
-        58.0,
-        None,
-    );
-    x += cell_w - 8.0;
-
-    if team.is_empty() {
-        // Hint to the right of the avatar.
+        // Avatars row (self + team members).
+        let members_total = count;
+        let shown = members_total.min(6);
+        let avail_w = panel.width() - 32.0;
+        let cell_w = (avail_w / shown as f32).min(64.0);
+        let start_x = panel.left() + 16.0;
+        let av_y = panel.top() + 55.0;
+        // Self.
+        draw_avatar_for(
+            p,
+            Pos2::new(start_x + cell_w * 0.5, av_y),
+            16.0,
+            &my_name,
+            my_gradient,
+            Some(true),
+            Color32::from_rgb(17, 15, 22),
+        );
         paint_text(
             p,
-            Pos2::new(panel.left() + 126.0, members_top + 8.0),
-            Align2::LEFT_TOP,
-            "Пока никого нет в команде.",
-            medium(11.8),
+            Pos2::new(start_x + cell_w * 0.5, panel.top() + 79.0),
+            Align2::CENTER_CENTER,
+            "Вы",
+            medium(9.8),
             INK_SOFT,
-            0.02,
-            280.0,
+            0.01,
+            cell_w - 4.0,
             None,
         );
-        paint_text(
-            p,
-            Pos2::new(panel.left() + 126.0, members_top + 27.0),
-            Align2::LEFT_TOP,
-            "Нажмите «Играть вместе» на друге — он появится здесь, и вы попадёте в одно лобби.",
-            text(10.4),
-            MUTED,
-            0.02,
-            288.0,
-            Some(15.0),
-        );
-    } else {
-        for member in team.iter().take(5) {
-            if x + 66.0 > panel.right() - 8.0 {
-                break;
-            }
+        for (idx, member) in team.iter().take(shown - 1).enumerate() {
+            let cx = start_x + cell_w * (idx as f32 + 1.5);
             let online = member.online || member.presence_online;
             draw_avatar_for(
                 p,
-                Pos2::new(x + 17.0, members_top + 19.0),
-                18.0,
+                Pos2::new(cx, av_y),
+                16.0,
                 &member.display_name(),
                 member.avatar_gradient,
                 Some(online),
                 Color32::from_rgb(17, 15, 22),
             );
             if member.is_hosting_relay() {
-                let badge = Rect::from_center_size(
-                    Pos2::new(x + 34.0, members_top + 4.0),
-                    vec2(34.0, 14.0),
-                );
-                p.rect_filled(badge, cr(7.0), Color32::from_rgb(22, 128, 88));
-                paint_text(
-                    p,
-                    badge.center() + vec2(0.0, -0.5),
-                    Align2::CENTER_CENTER,
-                    "ХОСТ",
-                    bold(7.6),
-                    WHITE,
-                    0.04,
-                    f32::INFINITY,
-                    None,
+                p.circle_stroke(
+                    Pos2::new(cx, av_y),
+                    18.5,
+                    Stroke::new(1.5_f32, Color32::from_rgb(48, 209, 88)),
                 );
             }
-            let name = member.display_name();
             paint_text(
                 p,
-                Pos2::new(x + 17.0, members_top + 48.0),
+                Pos2::new(cx, panel.top() + 79.0),
                 Align2::CENTER_CENTER,
-                &ellipsize_chars(&name, 11),
-                medium(10.2),
+                &ellipsize_chars(&member.display_name(), 10),
+                medium(9.8),
                 if online { INK_SOFT } else { MUTED },
                 0.01,
-                64.0,
+                cell_w - 4.0,
                 None,
             );
-            x += cell_w;
         }
-    }
 
-    // Footer hint / join button.
-    let footer_y = panel.bottom() - 20.0;
-    let footer = if let Some(host) = &host {
-        if our_hosting {
-            "Участники команды подключатся к вашему лобби автоматически.".to_owned()
-        } else {
-            format!(
-                "{} открыл лобби — подключение выполнится автоматически.",
-                host.display_name()
-            )
+        // Footer buttons aligned right.
+        let footer_y = panel.bottom() - 12.0 - 30.0;
+        let mut right_x = panel.right() - 14.0;
+        let leave_rect = Rect::from_min_size(Pos2::new(right_x - 78.0, footer_y), vec2(78.0, 30.0));
+        if squad_button(ui, p, leave_rect, "Покинуть", None, false, true, "team_leave") {
+            leave_clicked = true;
         }
-    } else if !team.is_empty() {
-        "Запуск MiStrike создаст общее лобби для всей команды.".to_owned()
-    } else {
-        String::new()
-    };
-    if team.is_empty() {
-        // The top-right "Пригласить" button opens the Friends tab.
-    } else if let Some(host) = &host {
-        if !our_hosting && !joined {
-            let join_rect = Rect::from_min_size(
-                Pos2::new(panel.right() - 14.0 - 134.0, panel.bottom() - 35.0),
-                vec2(134.0, 28.0),
-            );
-            let jid = ui.id().with("home_team_join");
-            let jresp = ui.interact(join_rect, jid, Sense::click());
-            let jh = ctx.animate_bool_with_time(jid.with("h"), jresp.hovered(), 0.14);
-            p.rect_filled(join_rect, cr(14.0), mix(WHITE, Color32::from_rgb(226, 226, 230), jh));
-            paint_text(
-                p,
-                join_rect.center() + vec2(0.0, -0.5),
-                Align2::CENTER_CENTER,
-                "Присоединиться",
-                medium(11.4),
-                Color32::from_rgb(15, 15, 17),
-                0.02,
-                f32::INFINITY,
-                None,
-            );
-            if jresp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                join_clicked = true;
+        right_x -= 78.0 + 6.0;
+        if let Some(host) = &host {
+            if !our_hosting && !joined {
+                let join_rect = Rect::from_min_size(
+                    Pos2::new(right_x - 128.0, footer_y),
+                    vec2(128.0, 30.0),
+                );
+                if squad_button(
+                    ui,
+                    p,
+                    join_rect,
+                    "Присоединиться",
+                    Some(Icon::Gamepad),
+                    true,
+                    true,
+                    &format!("team_join_{}", host.id),
+                ) {
+                    join_clicked = true;
+                }
+                right_x -= 128.0 + 6.0;
             }
         }
-        paint_text(
+        let play_rect = Rect::from_min_size(Pos2::new(right_x - 132.0, footer_y), vec2(132.0, 30.0));
+        if squad_button(
+            ui,
             p,
-            Pos2::new(panel.left() + 16.0, footer_y),
-            Align2::LEFT_CENTER,
-            &ellipsize_chars(&footer, if !our_hosting && !joined { 38 } else { 56 }),
-            text(10.2),
-            MUTED,
-            0.02,
-            320.0,
-            None,
-        );
-        let _ = &host;
-    } else if !team.is_empty() {
-        paint_text(
-            p,
-            Pos2::new(panel.left() + 16.0, footer_y),
-            Align2::LEFT_CENTER,
-            &ellipsize_chars(&footer, 56),
-            text(10.2),
-            MUTED,
-            0.02,
-            380.0,
-            None,
-        );
+            play_rect,
+            "Играть вместе",
+            Some(Icon::Gamepad),
+            false,
+            true,
+            "team_play",
+        ) {
+            invite_clicked = true;
+        }
     }
 
     if invite_clicked {
-        app.navigate_to(Page::Friends, &ctx, None);
         app.open_play_picker(&ctx);
     } else if leave_clicked {
         app.friends_leave_team(&ctx);

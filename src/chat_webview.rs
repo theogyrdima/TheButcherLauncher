@@ -43,18 +43,21 @@ const INIT_SCRIPT: &str = r###"
     style.id = 'tb-launcher-chat-style';
     style.textContent = [
       'html, body { background: transparent !important; margin: 0 !important; padding: 0 !important; height: 100% !important; overflow: hidden !important; }',
+      '*, *::before, *::after { -webkit-user-select: none !important; user-select: none !important; }',
+      'input, textarea, [contenteditable="true"], [contenteditable=""] { -webkit-user-select: text !important; user-select: text !important; }',
       '#root { height: 100% !important; min-height: 0 !important; background: transparent !important; }',
       '.dash { height: 100% !important; min-height: 0 !important; background: transparent !important; }',
       '.sidebar, .sidebar-scrim, .topbar, .bottom-nav { display: none !important; }',
       '.dash-main { margin-left: 0 !important; width: 100% !important; height: 100% !important; min-height: 0 !important; display: flex !important; flex-direction: column !important; }',
       '.dash-content.is-chats { flex: 1 1 auto !important; width: 100% !important; height: 100% !important; min-height: 0 !important; max-width: none !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; display: flex !important; }',
-      '.chats-view { width: 100% !important; height: 100% !important; min-height: 0 !important; border-radius: 20px !important; overflow: hidden !important; border: 1px solid rgba(255,255,255,.09) !important; background: radial-gradient(90% 120% at 100% 0%, rgba(240,100,92,.07), transparent 58%), radial-gradient(80% 100% at 0% 100%, rgba(10,132,255,.05), transparent 60%), #0f0f11 !important; }',
-      '.chats-side { background: rgba(255,255,255,.018) !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; border-right: 1px solid rgba(255,255,255,.09) !important; }',
+      '.chats-view { width: 100% !important; height: 100% !important; min-height: 0 !important; border-radius: 20px !important; overflow: hidden !important; border: 1px solid rgba(255,255,255,.09) !important; background: rgba(15,14,20,.16) !important; }',
+      '.chats-ambient { display: none !important; }',
+      '.chats-side { background: rgba(18, 16, 23, .34) !important; backdrop-filter: blur(20px) saturate(140%) !important; -webkit-backdrop-filter: blur(20px) saturate(140%) !important; border-right: 1px solid rgba(255,255,255,.09) !important; }',
       '.chats-main { background: transparent !important; }',
-      '.chats-head { background: rgba(15,15,17,.72) !important; border-bottom: 1px solid rgba(255,255,255,.09) !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }',
+      '.chats-head { background: rgba(18, 16, 23, .28) !important; border-bottom: 1px solid rgba(255,255,255,.09) !important; backdrop-filter: blur(18px) saturate(150%) !important; -webkit-backdrop-filter: blur(18px) saturate(150%) !important; }',
       '.chats-pane { background: transparent !important; }',
       '.chats-messages { background: transparent !important; }',
-      '.chats-composer { background: rgba(0,0,0,.14) !important; border-top: 1px solid rgba(255,255,255,.09) !important; }',
+      '.chats-composer { background: rgba(10, 9, 14, .24) !important; border-top: 1px solid rgba(255,255,255,.09) !important; }',
       '.snow-overlay { opacity: .8; }'
     ].join('\n');
     (document.head || document.documentElement).appendChild(style);
@@ -65,6 +68,16 @@ const INIT_SCRIPT: &str = r###"
     send('ready');
   }, { once: true });
   window.addEventListener('load', function () { send('loaded'); });
+  document.addEventListener('mousedown', function (e) {
+    if (e.button !== 0) return;
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest('input, textarea, select, button, a, label, summary, option, [role=\"button\"], [contenteditable=\"true\"], [contenteditable=\"\"]')) return;
+    var root = document.documentElement;
+    if (e.clientX >= root.clientWidth || e.clientY >= root.clientHeight) return;
+    try { if (window.getSelection) window.getSelection().removeAllRanges(); } catch (err) {}
+    send('drag');
+  });
   document.addEventListener('keydown', function (e) {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     var target = e.target;

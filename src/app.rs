@@ -2788,6 +2788,7 @@ $s.Save()
             .unwrap_or_default();
         for event in events {
             match event.as_str() {
+                "drag" => ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag),
                 "edit" => self.open_profile_editor(),
                 "logout_confirm" => {
                     self.sign_out_account();
@@ -2811,7 +2812,9 @@ $s.Save()
             .map(|webview| webview.take_events())
             .unwrap_or_default();
         for event in events {
-            if let Some(key) = event.strip_prefix("key:") {
+            if event == "drag" {
+                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            } else if let Some(key) = event.strip_prefix("key:") {
                 self.handle_webview_key(key, ctx);
             }
         }
@@ -2826,7 +2829,9 @@ $s.Save()
             .map(|webview| webview.take_events())
             .unwrap_or_default();
         for event in events {
-            if let Some(key) = event.strip_prefix("key:") {
+            if event == "drag" {
+                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            } else if let Some(key) = event.strip_prefix("key:") {
                 self.handle_webview_key(key, ctx);
             }
         }
@@ -4373,6 +4378,11 @@ impl eframe::App for LauncherApp {
 
                 // Install path dialog (before installing a missing game).
                 views::home::install_dialog(self, ui, full);
+
+                // Play Together friend menu (opened only from Home).
+                if self.play_picker_open {
+                    views::play_picker::show(self, ui, full);
+                }
 
                 // Festive garland across the whole window (left edge to right edge),
                 // drawn last so it hangs above every interface element.

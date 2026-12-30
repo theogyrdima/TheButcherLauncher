@@ -43,6 +43,8 @@ const INIT_SCRIPT: &str = r###"
     style.id = 'tb-launcher-embed-style';
     style.textContent = [
       'html, body { background: transparent !important; }',
+      '*, *::before, *::after { -webkit-user-select: none !important; user-select: none !important; }',
+      'input, textarea, [contenteditable="true"], [contenteditable=""] { -webkit-user-select: text !important; user-select: text !important; }',
       'html { scroll-behavior: auto !important; }',
       'body { background: transparent !important; overflow-x: hidden !important; overflow-y: auto !important; }',
       '::-webkit-scrollbar { width: 8px; height: 8px; }',
@@ -68,6 +70,16 @@ const INIT_SCRIPT: &str = r###"
     send('ready');
   }, { once: true });
   window.addEventListener('load', function () { send('loaded'); });
+  document.addEventListener('mousedown', function (e) {
+    if (e.button !== 0) return;
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest('input, textarea, select, button, a, label, summary, option, [role=\"button\"], [contenteditable=\"true\"], [contenteditable=\"\"]')) return;
+    var root = document.documentElement;
+    if (e.clientX >= root.clientWidth || e.clientY >= root.clientHeight) return;
+    try { if (window.getSelection) window.getSelection().removeAllRanges(); } catch (err) {}
+    send('drag');
+  });
   document.addEventListener('keydown', function (e) {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     var target = e.target;

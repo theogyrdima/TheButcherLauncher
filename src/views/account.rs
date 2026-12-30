@@ -13,7 +13,7 @@ use crate::views::chrome;
 use crate::widgets::{Button, ButtonVariant};
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Stroke, StrokeKind, Ui, vec2};
 
-const MAIN_CARD_H: f32 = 300.0;
+const MAIN_CARD_H: f32 = 236.0;
 const AUX_CARD_H: f32 = 224.0;
 const CARD_GAP: f32 = 12.0;
 
@@ -120,11 +120,14 @@ fn profile_unavailable_card(p: &egui::Painter, c: Rect) {
     );
 }
 
-/// True while the preloaded HTML card is actually shown over the card rect.
+/// True once the embedded card can cover its rect: either the preloaded
+/// WebView2 is already visible, or it exists and is about to be shown. This
+/// prevents drawing the full-size loading placeholder (and its border) behind
+/// the real compact profile card, which used to peek out underneath it.
 fn profile_card_ready(app: &LauncherApp) -> bool {
     #[cfg(windows)]
     {
-        app.profile_webview_shown
+        app.profile_webview_shown || app.profile_webview.is_some()
     }
     #[cfg(not(windows))]
     {
