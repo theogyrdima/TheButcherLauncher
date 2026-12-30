@@ -200,10 +200,44 @@ pub fn profile_payload(profile: &crate::account::AccountProfile, confirm_preview
         "email": if email.is_empty() { "не указан" } else { email },
         "avatar_url": avatar_url,
         "avatar_gradient": profile.avatar_gradient_index(),
+        "profile_card": normalize_profile_card(&profile.profile_card),
         "created_display": crate::views::account::format_profile_date(profile),
         "confirm_preview": confirm_preview,
     })
     .to_string()
+}
+
+/// TheButcherID card styles available in the shop. Unknown/empty values fall
+/// back to `classic`, matching `activeCardStyle = user.profileCard || 'classic'`
+/// on the website.
+pub fn normalize_profile_card(raw: &str) -> &'static str {
+    const STYLES: [&str; 19] = [
+        "classic",
+        "frost",
+        "midnight",
+        "mint",
+        "sakura",
+        "gold",
+        "lavender",
+        "aurora",
+        "ember",
+        "neon",
+        "ruby",
+        "platinum",
+        "diamond",
+        "amethyst",
+        "sapphire",
+        "emerald",
+        "obsidian",
+        "galaxy",
+        "noir",
+    ];
+    let value = raw.trim().to_ascii_lowercase();
+    STYLES
+        .iter()
+        .copied()
+        .find(|style| *style == value)
+        .unwrap_or("classic")
 }
 
 fn build_html() -> String {
@@ -275,14 +309,25 @@ mod tests {
         assert_eq!(value["name"], "Дмитрий Волков");
         assert_eq!(value["handle"], "@butcher");
         assert_eq!(value["email"], "d.volkov@gmail.com");
+        assert_eq!(value["profile_card"], "gold");
+        assert_eq!(normalize_profile_card(""), "classic");
+        assert_eq!(normalize_profile_card(" NOIR "), "noir");
+        assert_eq!(normalize_profile_card("unknown"), "classic");
         let expected_date = crate::views::account::format_profile_date(&profile);
         assert_eq!(value["created_display"], expected_date);
         assert!(expected_date.contains("декабря 2026"));
 
         let html = build_html();
-        assert!(html.contains("class=\"id-hero\""));
+        assert!(html.contains("id=\"hero\""));
+        assert!(html.contains("id-hero card-style-"));
+        assert!(html.contains("card-style-noir"));
+        assert!(html.contains("noir-hero-halo"));
+        assert!(html.contains("noir-hero-emblem"));
+        assert!(html.contains("noir-hero-stars"));
+        assert!(html.contains("id-hero-holo"));
         assert!(html.contains("id-hero-glare"));
         assert!(html.contains("id-hero-sheen"));
+        assert!(html.contains("applyCardStyle(p.profile_card)"));
         assert!(html.contains("id=\"confirm\""));
         assert!(html.contains("logout_confirm"));
         assert!(html.contains("data:font/woff2;base64,"));

@@ -106,38 +106,66 @@ impl FriendProfile {
     }
 
     pub fn is_online(&self) -> bool {
-        self.online || self.presence_online || !self.presence_state.is_empty() && self.presence_state != "offline"
+        self.online || self.presence_online
+    }
+
+    /// Presence reported explicitly by the launcher (`/api/client/presence`).
+    ///
+    /// The website also marks a user as online when they simply have an active
+    /// browser session; in that case `/api/client/friends` may echo
+    /// `presenceState: "online"` even though `presenceOnline` is false and the
+    /// user has never opened the launcher. Never treat that as launcher
+    /// presence (and never advertise their room), otherwise friends see
+    /// "TheButcherLauncher открыт" for someone who does not have it installed.
+    fn launcher_presence_state(&self) -> Option<&str> {
+        if self.presence_online {
+            Some(self.presence_state.as_str())
+        } else {
+            None
+        }
     }
 
     /// True when the friend has a joinable internet Relay room.
     pub fn is_hosting_relay(&self) -> bool {
         let code = self.join_code.trim();
-        code.len() >= 4 && !code.to_uppercase().starts_with("LAN:")
+        self.presence_online
+            && !code.is_empty()
+            && code.len() >= 4
+            && !code.to_uppercase().starts_with("LAN:")
     }
 
     pub fn status_title(&self) -> &'static str {
-        match self.presence_state.as_str() {
-            "hosting" if self.is_hosting_relay() => "Комната открыта",
-            "hosting" => "Хост LAN-комнаты",
-            "joined" | "in_game" => "В игре",
-            "joining" | "starting_host" => "Подключается к игре",
-            "online" | "menu" => "В сети",
-            _ if self.online => "В сети",
-            _ => "Не в сети",
+        if let Some(state) = self.launcher_presence_state() {
+            match state {
+                "hosting" if self.is_hosting_relay() => "Комната открыта",
+                "hosting" => "Хост LAN-комнаты",
+                "joined" | "in_game" => "В игре",
+                "joining" | "starting_host" => "Подключается к игре",
+                _ => "В сети",
+            }
+        } else if self.online {
+            "В сети"
+        } else {
+            "Не в сети"
         }
     }
 
     pub fn status_detail(&self) -> String {
-        match self.presence_state.as_str() {
-            "hosting" if self.is_hosting_relay() => {
-                format!("Код комнаты: {} · {} / 20", self.join_code.trim(), self.lobby_count.max(1))
+        if let Some(state) = self.launcher_presence_state() {
+            match state {
+                "hosting" if self.is_hosting_relay() => {
+                    format!("Код комнаты: {} · {} / 20", self.join_code.trim(), self.lobby_count.max(1))
+                }
+                "hosting" => "Локальная комната — подключение по коду из игры".to_owned(),
+                "joined" | "in_game" => "Играет в MiStrike".to_owned(),
+                "joining" | "starting_host" => "Запускает сетевую игру…".to_owned(),
+                "online" | "menu" => "TheButcherLauncher открыт".to_owned(),
+                _ => "TheButcherLauncher открыт".to_owned(),
             }
-            "hosting" => "Локальная комната — подключение по коду из игры".to_owned(),
-            "joined" | "in_game" => "Играет в MiStrike".to_owned(),
-            "joining" | "starting_host" => "Запускает сетевую игру…".to_owned(),
-            "online" | "menu" => "TheButcherLauncher открыт".to_owned(),
-            _ if self.online => "В сети TheButcherID".to_owned(),
-            _ => "Не в сети".to_owned(),
+        } else if self.online {
+            "На сайте TheButcherID".to_owned()
+        } else {
+            "Не в сети".to_owned()
         }
     }
 }
@@ -493,6 +521,7 @@ mod tests {
         let mut friend = FriendProfile {
             username: "friend".to_owned(),
             online: true,
+            presence_online: true,
             presence_state: "hosting".to_owned(),
             join_code: "LAN:7777".to_owned(),
             ..Default::default()
@@ -502,5 +531,36 @@ mod tests {
         friend.join_code = "ABCD12".to_owned();
         assert!(friend.is_hosting_relay());
         assert_eq!(friend.status_title(), "Комната открыта");
+    }
+
+    #[test]
+    fn website_session_does_not_claim_launcher_presence() {
+        let raw = r#"{
+            "id": "tb_3", "name": "Браузер", "username": "browser",
+            "online": true, "presenceOnline": false, "presenceState": "online",
+            "game": "", "joinCode": "", "lobbyCount": 0,
+            "lastSeenAt": "2026-12-30T10:00:05.000Z"
+        }"#;
+        let friend: FriendProfile = serde_json::from_str(raw).unwrap();
+        assert!(friend.is_online());
+        assert!(!friend.is_hosting_relay());
+        assert_eq!(friend.status_title(), "В сети");
+        assert_eq!(friend.status_detail(), "На сайте TheButcherID");
+        assert!(!friend.status_detail().contains("TheButcherLauncher"));
+    }
+
+    #[test]
+    fn stale_presence_state_without_presence_online_is_ignored() {
+        let friend = FriendProfile {
+            username: "legacy".to_owned(),
+            online: true,
+            presence_online: false,
+            presence_state: "hosting".to_owned(),
+            join_code: "ABCD12".to_owned(),
+            ..Default::default()
+        };
+        assert!(!friend.is_hosting_relay());
+        assert_eq!(friend.status_title(), "В сети");
+        assert_eq!(friend.status_detail(), "На сайте TheButcherID");
     }
 }

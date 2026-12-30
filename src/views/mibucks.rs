@@ -53,6 +53,14 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         app.refresh_mibucks_embed(ui.ctx());
     }
 
+    // Once a WebView2 child exists, never paint any loading placeholder behind
+    // it. WebView2 is a native child window composited above egui, and its
+    // transparent page would otherwise let the placeholder show through the
+    // real TheButcherID UI (even if our visibility flag briefly lags a frame).
+    #[cfg(windows)]
+    if app.mibucks_embed.webview.is_some() {
+        return;
+    }
     if app.mibucks_embed.shown || app.mibucks_embed.ready {
         return;
     }

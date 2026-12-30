@@ -3266,6 +3266,8 @@ $s.Save()
         }
         let mut notices: Vec<(ToastKind, String)> = Vec::new();
         let mut desktop: Vec<(String, String)> = Vec::new();
+        let mut new_friend_request = false;
+        let mut new_play_invite = false;
         self.friends_seen_requests
             .retain(|id| request_ids.iter().any(|x| x == id));
         for friend in &self.friends.incoming_requests {
@@ -3276,6 +3278,7 @@ $s.Save()
                     friend.handle()
                 };
                 notices.push((ToastKind::Info, format!("Новая заявка в друзья от {who}")));
+                new_friend_request = true;
             }
         }
         self.friends_seen_invites
@@ -3290,7 +3293,14 @@ $s.Save()
                 let body = format!("{who} приглашает сыграть вместе в MiStrike");
                 notices.push((ToastKind::Info, body.clone()));
                 desktop.push(("Приглашение в MiStrike".to_owned(), body));
+                new_play_invite = true;
             }
+        }
+        if new_friend_request {
+            crate::audio::play_friend_request();
+        }
+        if new_play_invite {
+            crate::audio::play_play_invite();
         }
         if let Some(prev) = previous {
             for friend in &self.friends.friends {

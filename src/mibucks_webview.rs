@@ -142,13 +142,20 @@ impl MibucksWebView {
             });
 
         match builder.build_as_child(window) {
-            Ok(webview) => Some(Self {
-                webview,
-                inbox,
-                ready: false,
-                visible: false,
-                bounds: (i32::MIN, i32::MIN, 0, 0),
-            }),
+            Ok(webview) => {
+                // WebView2 may become visible on navigation even when created
+                // with with_visible(false). Keep it explicitly hidden until
+                // our own ready event arrives so the loading placeholder can
+                // never show through the transparent page.
+                let _ = webview.set_visible(false);
+                Some(Self {
+                    webview,
+                    inbox,
+                    ready: false,
+                    visible: false,
+                    bounds: (i32::MIN, i32::MIN, 0, 0),
+                })
+            }
             Err(err) => {
                 eprintln!("[mibucks-webview] WebView2 unavailable, showing notice: {err}");
                 None
@@ -206,9 +213,11 @@ impl MibucksWebView {
     }
 
     fn hide(&mut self) {
+        // Always call SetIsVisible(false): WebView2 can flip native visibility
+        // on its own after navigation, so the `visible` flag alone is unsafe.
+        let _ = self.webview.set_visible(false);
         if self.visible {
             self.bounds = (i32::MIN, i32::MIN, 0, 0);
-            let _ = self.webview.set_visible(false);
             self.visible = false;
             let _ = self.webview.focus_parent();
         }
