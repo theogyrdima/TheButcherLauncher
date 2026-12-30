@@ -4,6 +4,7 @@ use crate::account::{self, AccountProfile, OAuthConfig, Provider, SignInEvent, S
 use crate::cloud;
 use crate::discord::{DiscordRpc, DiscordState, Presence};
 use crate::game_backup;
+use crate::friends;
 use crate::game_update;
 use crate::fx::{self, ease_out_cubic, Ripple, Spark};
 use crate::icons::Icon;
@@ -14,6 +15,7 @@ use crate::theme::*;
 use crate::views;
 use crate::wallet;
 use eframe::egui::{self, Color32, Context, Pos2, Rect, Sense, Vec2, ViewportCommand, vec2};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -79,7 +81,14 @@ pub fn hero_primary_button_rect() -> Rect {
 /// the user is signed out (Help stays pinned to the bottom).
 pub fn visible_pages(signed_in: bool) -> Vec<Page> {
     if signed_in {
-        vec![Page::Home, Page::Settings, Page::MiBucks, Page::Account, Page::Help]
+        vec![
+            Page::Home,
+            Page::Settings,
+            Page::MiBucks,
+            Page::Friends,
+            Page::Account,
+            Page::Help,
+        ]
     } else {
         vec![Page::Home, Page::Settings, Page::Account, Page::Help]
     }
@@ -129,15 +138,17 @@ pub enum Page {
     Home,
     Settings,
     MiBucks,
+    Friends,
     Account,
     Help,
 }
 
 impl Page {
-    pub const ALL: [Page; 5] = [
+    pub const ALL: [Page; 6] = [
         Page::Home,
         Page::Settings,
         Page::MiBucks,
+        Page::Friends,
         Page::Account,
         Page::Help,
     ];
@@ -147,8 +158,9 @@ impl Page {
             Page::Home => 0,
             Page::Settings => 1,
             Page::MiBucks => 2,
-            Page::Account => 3,
-            Page::Help => 4,
+            Page::Friends => 3,
+            Page::Account => 4,
+            Page::Help => 5,
         }
     }
 
@@ -157,6 +169,7 @@ impl Page {
             Page::Home => Icon::Home,
             Page::Settings => Icon::Settings,
             Page::MiBucks => Icon::Wallet,
+            Page::Friends => Icon::Users,
             Page::Account => Icon::Account,
             Page::Help => Icon::Help,
         }
@@ -167,53 +180,9 @@ impl Page {
             Page::Home => "Главная",
             Page::Settings => "Настройки",
             Page::MiBucks => "MiBucks",
+            Page::Friends => "Друзья",
             Page::Account => "Аккаунт",
             Page::Help => "Помощь",
-        }
-    }
-}
-
-/// Filter of the MiBucks operation history.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BankFilter {
-    All,
-    Accrual,
-    Debit,
-    Other,
-}
-
-impl BankFilter {
-    pub const ALL: [BankFilter; 4] = [
-        BankFilter::All,
-        BankFilter::Accrual,
-        BankFilter::Debit,
-        BankFilter::Other,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            BankFilter::All => "Все",
-            BankFilter::Accrual => "Начисления",
-            BankFilter::Debit => "Списания",
-            BankFilter::Other => "Остальное",
-        }
-    }
-
-    pub fn matches(self, kind: wallet::EntryKind) -> bool {
-        match self {
-            BankFilter::All => true,
-            BankFilter::Accrual => kind == wallet::EntryKind::Accrual,
-            BankFilter::Debit => kind == wallet::EntryKind::Debit,
-            BankFilter::Other => kind == wallet::EntryKind::Other,
-        }
-    }
-
-    pub fn index(self) -> usize {
-        match self {
-            BankFilter::All => 0,
-            BankFilter::Accrual => 1,
-            BankFilter::Debit => 2,
-            BankFilter::Other => 3,
         }
     }
 }
@@ -299,6 +268,10 @@ pub struct LaunchOptions {
     pub demo: DemoMode,
     pub time_offset: f32,
     pub wait_frames: u32,
+    /// Opened from a desktop shortcut (`--launch`): start the game automatically.
+    pub auto_launch: bool,
+    /// Started by Windows autostart (`--hidden`): stay in the tray until opened.
+    pub start_hidden: bool,
 }
 
 impl Default for LaunchOptions {
@@ -309,6 +282,8 @@ impl Default for LaunchOptions {
             demo: DemoMode::None,
             time_offset: 0.0,
             wait_frames: 8,
+            auto_launch: false,
+            start_hidden: false,
         }
     }
 }
@@ -388,6 +363,37 @@ pub struct ProgressOutcome {
     pub wallet_source: wallet::WalletSource,
     /// Recovered/external events (TheButcherID shop history + GRAM Tracker rewards).
     pub bank_events: Vec<wallet::LedgerEntry>,
+    /// One-time ticket for the embedded TheButcherID MiBucks section.
+    pub embed_ticket: Option<Result<String, String>>,
+}
+
+#[derive(Default)]
+pub struct MibucksEmbedState {
+    pub ticket: Option<String>,
+    pub error: Option<String>,
+    pub pending_ticket: bool,
+    pub failed: bool,
+    pub shown: bool,
+    pub settle_frames: u8,
+    #[cfg(windows)]
+    pub webview: Option<crate::mibucks_webview::MibucksWebView>,
+}
+
+pub struct FriendsOutcome {
+    pub profile: AccountProfile,
+    pub task: friends::FriendsTask,
+    pub result: Result<friends::FriendsState, String>,
+}
+
+pub struct PresenceOutcome {
+    pub profile: AccountProfile,
+    pub result: Result<(), String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CoopLaunch {
+    pub host: bool,
+    pub code: String,
 }
 
 pub struct LauncherApp {
@@ -400,8 +406,8 @@ pub struct LauncherApp {
     /// Measured rect of the Home "Продолжить игру" pill (for snow on its edge).
     pub tag_pill_rect: Option<Rect>,
     pub nav_y: f32,
-    pub nav_active: [f32; 5],
-    pub nav_hover: [f32; 5],
+    pub nav_active: [f32; 6],
+    pub nav_hover: [f32; 6],
 
     // Settings & game state
     pub settings: Settings,
@@ -422,6 +428,9 @@ pub struct LauncherApp {
     pub last_exit: Option<ExitInfo>,
     pub demo_mode: DemoMode,
     pub demo_started_at: Option<Instant>,
+    /// Shortcut launch (`--launch`): start MiStrike as soon as possible.
+    pub auto_launch_pending: bool,
+    pub auto_launch_reminded: bool,
 
     // Festive effects & Discord
     pub session_start_ts: i64,
@@ -496,16 +505,31 @@ pub struct LauncherApp {
     /// Latest MiBucks balance reported by the game (wallet file / registry).
     pub wallet: Option<wallet::WalletInfo>,
     pub wallet_poll_at: Instant,
-    /// Persistent MiBucks activity ledger (accruals, debits and other operations).
+    /// Persistent MiBucks activity ledger (kept for cloud payload/back-compat).
     pub bank: wallet::BankLedger,
-    pub bank_filter: BankFilter,
-    pub bank_filter_anim: f32,
-    pub bank_list_anim: f32,
-    pub bank_scroll: f32,
-    pub bank_scroll_target: f32,
-    pub bank_balance_shown: f32,
-    pub bank_balance_pulse: f32,
-    pub bank_chart_anim: f32,
+    /// Embedded TheButcherID MiBucks section (WebView2).
+    pub mibucks_embed: MibucksEmbedState,
+    /// Friends list, requests and play invites synced through TheButcherID.
+    pub friends: friends::FriendsState,
+    pub friends_loaded: bool,
+    pub friends_busy: bool,
+    pub friends_error: Option<String>,
+    pub friends_nick_input: String,
+    pub friends_rx: Option<Receiver<FriendsOutcome>>,
+    pub friends_poll_at: Instant,
+    pub friends_scroll: f32,
+    pub friends_scroll_target: f32,
+    pub friends_seen_requests: HashSet<String>,
+    pub friends_seen_invites: HashSet<String>,
+    pub friends_auto_join: Option<String>,
+    pub friends_auto_join_at: Option<Instant>,
+    pub presence_rx: Option<Receiver<PresenceOutcome>>,
+    pub presence_last_sent: Instant,
+    pub presence_last_key: String,
+    pub coop: Option<friends::CoopStatus>,
+    pub coop_poll_at: Instant,
+    pub coop_last_error: String,
+    pub pending_coop_launch: Option<CoopLaunch>,
     pub progress_state: ProgressState,
     pub progress_rx: Option<Receiver<Result<ProgressOutcome, String>>>,
     pub progress_owner: String,
@@ -520,6 +544,12 @@ pub struct LauncherApp {
     /// reveal the WebView2 card over a clean previous frame).
     #[cfg(windows)]
     pub account_settle_frames: u8,
+    /// Tray icon + notification thread handle (None in screenshot mode/failed).
+    pub tray: Option<crate::platform::Tray>,
+    /// Window is intentionally hidden in the tray after `--hidden` startup.
+    pub hidden_to_tray: bool,
+    /// Startup without a tray fallback needs one explicit Show command.
+    pub pending_show_window: bool,
 }
 
 impl LauncherApp {
@@ -542,6 +572,10 @@ impl LauncherApp {
         } else {
             settings::migrate_hotkeys(&mut settings.hotkeys)
         };
+        let autostart_enabled = settings.autostart;
+        if !shot_mode && autostart_enabled {
+            let _ = settings::apply_autostart(true);
+        }
 
         if opts.demo == DemoMode::Missing {
             settings.game_path =
@@ -594,10 +628,10 @@ impl LauncherApp {
         let account_setup_open = !account_config.all_ready();
         // MiBucks requires a TheButcherID account; while signed out its section
         // is hidden, so an explicit request opens the sign-in screen instead.
-        if page == Page::MiBucks && account.is_none() {
+        if matches!(page, Page::MiBucks | Page::Friends) && account.is_none() {
             page = Page::Account;
         }
-        let mut nav_active = [0.0f32; 5];
+        let mut nav_active = [0.0f32; 6];
         nav_active[page.index()] = 1.0;
         let signed_in_initial = account.is_some() && sign_in.is_none();
         let initial_nav_y = nav_y_for(page, signed_in_initial);
@@ -679,11 +713,32 @@ impl LauncherApp {
             let _ = ledger.save();
             ledger
         };
-        let initial_balance = wallet
-            .as_ref()
-            .map(|w| w.coins.max(0))
-            .unwrap_or(0) as f32;
-
+        let friends_preview = ["THE_BUTCHER_FRIENDS_PREVIEW"]
+            .iter()
+            .any(|key| {
+                std::env::var(key)
+                    .map(|v| !v.is_empty() && v != "0")
+                    .unwrap_or(false)
+            });
+        let friends_initial = if friends_preview {
+            friends::preview_state()
+        } else {
+            friends::FriendsState::default()
+        };
+        crate::platform::set_main_window(cc);
+        let tray = if shot_mode {
+            None
+        } else {
+            crate::platform::Tray::start()
+        };
+        let start_hidden = opts.start_hidden && tray.is_some() && !shot_mode;
+        let pending_show_window = opts.start_hidden && tray.is_none() && !shot_mode;
+        if !shot_mode && std::env::var_os("THE_BUTCHER_NOTIFY_PREVIEW").is_some() {
+            crate::platform::notify(
+                "TheButcherLauncher",
+                "Проверка уведомлений: приглашение сыграть в MiStrike",
+            );
+        }
         let mut app = Self {
             page,
             page_anim: 1.0,
@@ -692,7 +747,7 @@ impl LauncherApp {
             tag_pill_rect: None,
             nav_y: initial_nav_y,
             nav_active,
-            nav_hover: [0.0; 5],
+            nav_hover: [0.0; 6],
 
             settings,
             settings_path,
@@ -711,6 +766,8 @@ impl LauncherApp {
             last_exit: None,
             demo_mode,
             demo_started_at: None,
+            auto_launch_pending: opts.auto_launch && !shot_mode && !account_preview,
+            auto_launch_reminded: false,
 
             session_start_ts: now_unix(),
             game_start_ts: None,
@@ -769,14 +826,27 @@ impl LauncherApp {
             wallet,
             wallet_poll_at: Instant::now(),
             bank,
-            bank_filter: BankFilter::All,
-            bank_filter_anim: 0.0,
-            bank_list_anim: 1.0,
-            bank_scroll: 0.0,
-            bank_scroll_target: 0.0,
-            bank_balance_shown: if shot_mode { initial_balance } else { 0.0 },
-            bank_balance_pulse: 0.0,
-            bank_chart_anim: if shot_mode { 1.0 } else { 0.0 },
+            mibucks_embed: MibucksEmbedState::default(),
+            friends: friends_initial,
+            friends_loaded: friends_preview,
+            friends_busy: false,
+            friends_error: None,
+            friends_nick_input: String::new(),
+            friends_rx: None,
+            friends_poll_at: Instant::now() - Duration::from_secs(30),
+            friends_scroll: 0.0,
+            friends_scroll_target: 0.0,
+            friends_seen_requests: HashSet::new(),
+            friends_seen_invites: HashSet::new(),
+            friends_auto_join: None,
+            friends_auto_join_at: None,
+            presence_rx: None,
+            presence_last_sent: Instant::now() - Duration::from_secs(30),
+            presence_last_key: String::new(),
+            coop: None,
+            coop_poll_at: Instant::now(),
+            coop_last_error: String::new(),
+            pending_coop_launch: None,
             progress_state: ProgressState::Idle,
             progress_rx: None,
             progress_owner: String::new(),
@@ -789,6 +859,9 @@ impl LauncherApp {
             profile_webview_shown: false,
             #[cfg(windows)]
             account_settle_frames: 0,
+            tray,
+            hidden_to_tray: start_hidden,
+            pending_show_window,
 
             screenshot: opts.screenshot.map(|path| ScreenshotJob {
                 path,
@@ -857,6 +930,13 @@ impl LauncherApp {
         if std::env::var_os("THE_BUTCHER_FX_PREVIEW").is_some() {
             let c = hero_primary_button_rect().center();
             app.spawn_launch_effect(c);
+        }
+        if app.page == Page::MiBucks
+            && app.is_signed_in()
+            && !app.account_preview
+            && !shot_mode
+        {
+            app.mibucks_embed.pending_ticket = true;
         }
         // Pull the fresh TheButcherID profile (name, @username, avatar) and
         // automatically reconcile cloud/local progress and settings on startup.
@@ -955,11 +1035,7 @@ impl LauncherApp {
         let coins_changed = old_coins != Some(w.coins);
         if changed {
             let _ = self.bank.save();
-            if coins_changed {
-                self.bank_list_anim = 0.0;
-                self.bank_balance_pulse = 1.0;
-                self.bank_chart_anim = 0.0;
-            }
+            let _ = coins_changed;
         }
         changed
     }
@@ -973,8 +1049,6 @@ impl LauncherApp {
         let wallet = self.wallet.clone();
         if self.bank.merge_events(account_id, wallet.as_ref(), events) {
             let _ = self.bank.save();
-            self.bank_list_anim = 0.0;
-            self.bank_chart_anim = 0.0;
             true
         } else {
             false
@@ -986,8 +1060,8 @@ impl LauncherApp {
     }
 
     pub fn navigate_to(&mut self, page: Page, ctx: &Context, _click: Option<Pos2>) {
-        if page == Page::MiBucks && !self.is_signed_in() {
-            // MiBucks is only available with a TheButcherID account.
+        if matches!(page, Page::MiBucks | Page::Friends) && !self.is_signed_in() {
+            // MiBucks and Friends are account-bound (synced through TheButcherID).
             if self.page != Page::Account {
                 self.navigate_to(Page::Account, ctx, None);
             }
@@ -1005,6 +1079,21 @@ impl LauncherApp {
         self.page_dir = if page.index() > self.page.index() { 1.0 } else { -1.0 };
         self.page = page;
         self.page_anim = 0.0;
+        if page == Page::MiBucks {
+            #[cfg(windows)]
+            {
+                if let Some(webview) = self.mibucks_embed.webview.as_ref() {
+                    webview.reload();
+                } else {
+                    self.mibucks_embed.pending_ticket = self.mibucks_embed.ticket.is_none()
+                        && self.mibucks_embed.error.is_none()
+                        && !self.mibucks_embed.failed;
+                }
+            }
+        }
+        if page == Page::Friends {
+            self.friends_poll_at = Instant::now() - Duration::from_secs(60);
+        }
         if matches!(page, Page::Account | Page::MiBucks)
             && self.account.is_some()
             && self.sign_in.is_none()
@@ -1039,6 +1128,36 @@ impl LauncherApp {
     }
 
     pub fn start_game(&mut self, ctx: &Context, click_pos: Option<Pos2>) {
+        self.start_game_inner(ctx, click_pos, true);
+    }
+
+    /// Starts the game from a desktop shortcut (`--launch`). If the user is
+    /// signed out, opens the Account page and continues automatically after
+    /// sign-in.
+    fn poll_auto_launch(&mut self, ctx: &Context) {
+        if !self.auto_launch_pending || self.screenshot.is_some() {
+            return;
+        }
+        if self.sign_in.is_some() {
+            return;
+        }
+        if !self.is_signed_in() {
+            if !self.auto_launch_reminded {
+                self.auto_launch_reminded = true;
+                self.toast(
+                    ToastKind::Info,
+                    "Войдите в аккаунт, чтобы запустить MiStrike".to_owned(),
+                );
+                self.navigate_to(Page::Account, ctx, None);
+            }
+            return;
+        }
+        self.auto_launch_pending = false;
+        self.start_game_inner(ctx, None, false);
+        ctx.request_repaint();
+    }
+
+    fn start_game_inner(&mut self, ctx: &Context, click_pos: Option<Pos2>, prefer_update: bool) {
         if self.launch_state() != UiLaunchState::Idle || self.download.is_some() {
             return;
         }
@@ -1050,7 +1169,7 @@ impl LauncherApp {
             self.begin_install(ctx);
             return;
         }
-        if self.available_update.is_some() {
+        if prefer_update && self.available_update.is_some() {
             // A newer version was found by the automatic check: the primary
             // button became «Обновить».
             self.start_available_update(ctx);
@@ -1067,6 +1186,19 @@ impl LauncherApp {
             }
         };
 
+        let coop = self.pending_coop_launch.take();
+        let mut args = args;
+        if let Some(launch) = &coop {
+            if launch.host {
+                args.push("-tb-coop-host".to_owned());
+            } else if !launch.code.trim().is_empty() {
+                args.push("-tb-coop-join".to_owned());
+                args.push(launch.code.trim().to_owned());
+            }
+        }
+
+        // A new game process must not replay an old friends command.
+        let _ = std::fs::remove_file(friends::coop_command_path());
         let exe = PathBuf::from(settings::clean_path(&self.settings.game_path));
         let working_dir = exe.parent().map(|p| p.to_path_buf());
         let mut cmd = Command::new(&exe);
@@ -1431,6 +1563,18 @@ impl LauncherApp {
             ctx.request_repaint();
             return;
         }
+        let launcher = match std::env::current_exe() {
+            Ok(path) => path.display().to_string(),
+            Err(e) => {
+                self.close_game_menu();
+                self.toast(
+                    ToastKind::Error,
+                    format!("Не удалось определить путь лаунчера: {e}"),
+                );
+                ctx.request_repaint();
+                return;
+            }
+        };
         let script = r#"
 $ErrorActionPreference = 'Stop'
 $target = $env:THE_BUTCHER_SHORTCUT_TARGET
@@ -1440,6 +1584,7 @@ function New-Lnk([string]$lnk) {
   $s.TargetPath = $target
   $s.WorkingDirectory = Split-Path $target
   $s.IconLocation = $target + ',0'
+  $s.Arguments = '--launch'
   $s.Save()
 }
 if ($env:THE_BUTCHER_SHORTCUT_DESKTOP -eq '1') {
@@ -1464,7 +1609,7 @@ if ($env:THE_BUTCHER_SHORTCUT_START -eq '1') {
             "-Command",
             script,
         ])
-        .env("THE_BUTCHER_SHORTCUT_TARGET", &clean)
+        .env("THE_BUTCHER_SHORTCUT_TARGET", &launcher)
         .env("THE_BUTCHER_SHORTCUT_DESKTOP", if desktop { "1" } else { "0" })
         .env("THE_BUTCHER_SHORTCUT_START", if start_menu { "1" } else { "0" })
         .stdin(Stdio::null())
@@ -1544,6 +1689,7 @@ $s = $ws.CreateShortcut($lnk)
 $s.TargetPath = $target
 $s.WorkingDirectory = Split-Path $target
 $s.IconLocation = $target + ',0'
+$s.Arguments = '--launch'
 $s.Description = 'TheButcherLauncher'
 $s.Save()
 "#;
@@ -1940,6 +2086,10 @@ $s.Save()
                 }
                 self.flash = 0.6;
                 self.toast(ToastKind::Success, format!("MiStrike {version} установлена"));
+                crate::platform::notify(
+                    "MiStrike загружена",
+                    &format!("Версия {version} установлена — можно запускать игру"),
+                );
             }
             ctx.request_repaint();
         } else {
@@ -2130,6 +2280,9 @@ $s.Save()
                 self.progress_state = ProgressState::Idle;
                 self.progress_rx = None;
                 self.progress_owner.clear();
+                cloud::clear_token_cache();
+                self.reset_mibucks_embed();
+                self.reset_friends_account_state();
                 self.toast(ToastKind::Success, format!("Вы вошли через {provider}"));
                 self.start_progress_sync(ProgressOp::AutoLink, ctx);
             }
@@ -2217,7 +2370,10 @@ $s.Save()
         self.progress_state = ProgressState::Idle;
         self.progress_rx = None;
         self.progress_owner.clear();
-        if self.page == Page::MiBucks {
+        cloud::clear_token_cache();
+        self.reset_mibucks_embed();
+        self.reset_friends_account_state();
+        if matches!(self.page, Page::MiBucks | Page::Friends) {
             self.page = Page::Account;
             self.page_anim = 0.0;
             self.bg_from_home = false;
@@ -2245,6 +2401,10 @@ $s.Save()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
+        let want_embed = op == ProgressOp::AutoLink && self.mibucks_embed.pending_ticket;
+        if want_embed {
+            self.mibucks_embed.pending_ticket = false;
+        }
         let owner = profile.id.clone();
         let settings_snapshot = self.settings.clone();
         self.progress_state = ProgressState::Busy(op);
@@ -2253,7 +2413,7 @@ $s.Save()
         self.progress_owner = owner;
         let ctx_bg = ctx.clone();
         std::thread::spawn(move || {
-            let outcome = run_progress_sync(profile, op, settings_snapshot, settings_ts);
+            let outcome = run_progress_sync(profile, op, settings_snapshot, settings_ts, want_embed);
             let _ = tx.send(outcome);
             ctx_bg.request_repaint();
         });
@@ -2287,15 +2447,31 @@ $s.Save()
             Ok(outcome) => {
                 let mut save_error: Option<String> = None;
                 let ProgressOutcome {
-                    profile: incoming_profile,
+                    profile: mut incoming_profile,
                     result: sync_result,
                     synced_settings,
                     wallet: fresh_wallet,
                     wallet_source,
                     bank_events,
+                    embed_ticket,
                 } = outcome;
+                cloud::sync_profile_tokens(&mut incoming_profile);
                 self.set_wallet(fresh_wallet, wallet_source);
                 self.merge_bank_events(&incoming_profile.id, bank_events);
+                if let Some(ticket_result) = embed_ticket {
+                    if self.page == Page::MiBucks
+                        && self.mibucks_embed.ticket.is_none()
+                        && !self.mibucks_embed.shown
+                    {
+                        match ticket_result {
+                            Ok(ticket) => {
+                                self.mibucks_embed.ticket = Some(ticket);
+                                self.mibucks_embed.error = None;
+                            }
+                            Err(err) => self.mibucks_embed.error = Some(err),
+                        }
+                    }
+                }
                 if let Some(profile) = self.account.as_mut() {
                     let changed = profile.access_token != incoming_profile.access_token
                         || profile.refresh_token != incoming_profile.refresh_token
@@ -2459,7 +2635,8 @@ $s.Save()
                         }
                     }
                     Page::Settings => "Настройки · настраивает запуск",
-                    Page::MiBucks => "MiBucks · банк TheButcherStudios",
+                    Page::MiBucks => "MiBucks · TheButcherID",
+                    Page::Friends => "Друзья · играет вместе",
                     Page::Help => "Помощь · изучает лаунчер",
                     Page::Account => "Аккаунт · профиль TheButcher",
                 };
@@ -2510,16 +2687,12 @@ $s.Save()
         self.flash *= (-self.dt * 2.0).exp();
         self.launch_flash *= (-self.dt * 7.0).exp();
 
-        // Smooth MiBucks filter pill, list reveal and balance pulse.
-        let filter_target = self.bank_filter.index() as f32;
-        self.bank_filter_anim +=
-            (filter_target - self.bank_filter_anim) * (1.0 - (-self.dt * 14.0).exp());
-        if (filter_target - self.bank_filter_anim).abs() < 0.001 {
-            self.bank_filter_anim = filter_target;
+        // Smooth Friends list scrolling.
+        let k_scroll = 1.0 - (-self.dt * 15.0).exp();
+        self.friends_scroll += (self.friends_scroll_target - self.friends_scroll) * k_scroll;
+        if (self.friends_scroll_target - self.friends_scroll).abs() < 0.3 {
+            self.friends_scroll = self.friends_scroll_target;
         }
-        self.bank_list_anim = (self.bank_list_anim + self.dt / 0.24).min(1.0);
-        self.bank_balance_pulse *= (-self.dt * 3.2).exp();
-        self.bank_chart_anim = (self.bank_chart_anim + self.dt / 0.55).min(1.0);
 
         if self.page_anim < 1.0 {
             self.page_anim = (self.page_anim + self.dt / PAGE_ANIM_SECS).min(1.0);
@@ -2567,7 +2740,7 @@ $s.Save()
                 }
                 other => {
                     if let Some(key) = other.strip_prefix("key:") {
-                        self.handle_profile_webview_key(key, ctx);
+                        self.handle_webview_key(key, ctx);
                     }
                 }
             }
@@ -2575,7 +2748,22 @@ $s.Save()
     }
 
     #[cfg(windows)]
-    fn handle_profile_webview_key(&mut self, key: &str, ctx: &Context) {
+    fn pump_mibucks_webview(&mut self, ctx: &Context) {
+        let events = self
+            .mibucks_embed
+            .webview
+            .as_mut()
+            .map(|webview| webview.take_events())
+            .unwrap_or_default();
+        for event in events {
+            if let Some(key) = event.strip_prefix("key:") {
+                self.handle_webview_key(key, ctx);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    fn handle_webview_key(&mut self, key: &str, ctx: &Context) {
         let hotkeys = self.settings.hotkeys.clone();
         let pressed = |binding: &str| binding.eq_ignore_ascii_case(key);
         if pressed(&hotkeys.home) {
@@ -2584,12 +2772,117 @@ $s.Save()
             self.navigate_to(Page::Settings, ctx, None);
         } else if pressed(&hotkeys.mibucks) {
             self.navigate_to(Page::MiBucks, ctx, None);
+        } else if pressed(&hotkeys.friends) {
+            self.navigate_to(Page::Friends, ctx, None);
         } else if pressed(&hotkeys.account) {
             self.navigate_to(Page::Account, ctx, None);
         } else if pressed(&hotkeys.help) || pressed(&hotkeys.help_alt) {
             self.navigate_to(Page::Help, ctx, None);
         } else if pressed(&hotkeys.back) && self.page != Page::Home {
             self.navigate_to(Page::Home, ctx, None);
+        }
+    }
+
+    pub fn reset_mibucks_embed(&mut self) {
+        self.mibucks_embed.ticket = None;
+        self.mibucks_embed.error = None;
+        self.mibucks_embed.pending_ticket = false;
+        self.mibucks_embed.failed = false;
+        self.mibucks_embed.shown = false;
+        self.mibucks_embed.settle_frames = 0;
+        #[cfg(windows)]
+        {
+            self.mibucks_embed.webview = None;
+        }
+    }
+
+    pub fn refresh_mibucks_embed(&mut self, ctx: &Context) {
+        #[cfg(windows)]
+        if let Some(webview) = self.mibucks_embed.webview.as_ref() {
+            webview.reload();
+            self.toast(ToastKind::Info, "Обновляю раздел TheButcherID".to_owned());
+            ctx.request_repaint();
+            return;
+        }
+        self.retry_mibucks_embed(ctx);
+    }
+
+    pub fn retry_mibucks_embed(&mut self, ctx: &Context) {
+        if !self.is_signed_in() || self.account_preview || self.screenshot.is_some() {
+            return;
+        }
+        self.reset_mibucks_embed();
+        self.mibucks_embed.pending_ticket = true;
+        if self.progress_rx.is_none() {
+            self.start_progress_sync(ProgressOp::AutoLink, ctx);
+        }
+        ctx.request_repaint();
+    }
+
+    #[cfg(windows)]
+    fn sync_mibucks_webview(&mut self, ctx: &Context, frame: &eframe::Frame) {
+        let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let signed_in = self.account.is_some() && self.sign_in.is_none();
+        let on_page = self.page == Page::MiBucks;
+        let screenshot = self.screenshot.is_some();
+        let disabled = crate::mibucks_webview::disabled_by_env();
+
+        if !signed_in {
+            if self.mibucks_embed.webview.is_some() {
+                self.mibucks_embed.webview = None;
+            }
+            self.mibucks_embed.shown = false;
+            return;
+        }
+
+        if on_page
+            && !minimized
+            && !screenshot
+            && !disabled
+            && self.mibucks_embed.webview.is_none()
+            && !self.mibucks_embed.failed
+        {
+            if let Some(ticket) = self.mibucks_embed.ticket.take() {
+                let url = crate::mibucks_webview::embed_url(&ticket);
+                match crate::mibucks_webview::MibucksWebView::create(frame, ctx, &url) {
+                    Some(webview) => {
+                        self.mibucks_embed.webview = Some(webview);
+                        self.mibucks_embed.error = None;
+                    }
+                    None => {
+                        self.mibucks_embed.failed = true;
+                        self.mibucks_embed.error = None;
+                    }
+                }
+            }
+        }
+
+        let can_show = signed_in
+            && on_page
+            && self.page_anim >= 1.0
+            && !minimized
+            && !self.game_menu_open
+            && !screenshot
+            && !disabled;
+        if can_show {
+            self.mibucks_embed.settle_frames = self.mibucks_embed.settle_frames.saturating_add(1).min(2);
+        } else {
+            self.mibucks_embed.settle_frames = 0;
+        }
+        let visible_rect = if can_show && self.mibucks_embed.settle_frames >= 1 {
+            self.mibucks_embed
+                .webview
+                .as_ref()
+                .filter(|webview| webview.is_ready())
+                .map(|_| views::mibucks::embed_rect_for(main_area()))
+        } else {
+            None
+        };
+        if let Some(webview) = self.mibucks_embed.webview.as_mut() {
+            webview.sync(ctx, visible_rect);
+            self.mibucks_embed.shown = webview.is_shown();
+        } else {
+            self.mibucks_embed.shown = false;
         }
     }
 
@@ -2664,6 +2957,671 @@ $s.Save()
         }
     }
 
+    // -----------------------------------------------------------------------
+    // Friends & co-op (all state synced through TheButcherID)
+    // -----------------------------------------------------------------------
+
+    pub fn reset_friends_account_state(&mut self) {
+        self.friends = friends::FriendsState::default();
+        self.friends_loaded = false;
+        self.friends_busy = false;
+        self.friends_error = None;
+        self.friends_nick_input.clear();
+        self.friends_rx = None;
+        self.friends_poll_at = Instant::now() - Duration::from_secs(30);
+        self.friends_scroll = 0.0;
+        self.friends_scroll_target = 0.0;
+        self.friends_seen_requests.clear();
+        self.friends_seen_invites.clear();
+        self.friends_auto_join = None;
+        self.friends_auto_join_at = None;
+        self.presence_rx = None;
+        self.presence_last_sent = Instant::now() - Duration::from_secs(30);
+        self.presence_last_key.clear();
+        self.coop = None;
+        self.coop_poll_at = Instant::now();
+        self.coop_last_error.clear();
+        self.pending_coop_launch = None;
+    }
+
+    fn apply_account_profile(&mut self, incoming: AccountProfile) {
+        let mut incoming = incoming;
+        cloud::sync_profile_tokens(&mut incoming);
+        let Some(profile) = self.account.as_mut() else {
+            return;
+        };
+        if profile.id != incoming.id {
+            return;
+        }
+        let changed = profile.access_token != incoming.access_token
+            || profile.refresh_token != incoming.refresh_token
+            || profile.access_expires_at != incoming.access_expires_at
+            || profile.name != incoming.name
+            || profile.username != incoming.username
+            || profile.email != incoming.email
+            || profile.avatar_gradient != incoming.avatar_gradient
+            || profile.avatar_url != incoming.avatar_url
+            || profile.profile_card != incoming.profile_card
+            || profile.linked_providers != incoming.linked_providers;
+        if self.screenshot.is_some() {
+            return;
+        }
+        *profile = incoming;
+        if changed && !self.account_preview {
+            if let Err(err) = account::save_profile(profile) {
+                self.toast(
+                    ToastKind::Error,
+                    format!("Не удалось сохранить профиль TheButcherID: {err}"),
+                );
+            }
+        }
+    }
+
+    fn start_friends_task(&mut self, task: friends::FriendsTask, user_action: bool, ctx: &Context) {
+        if user_action && self.friends_busy {
+            return;
+        }
+        if !user_action && self.friends_rx.is_some() {
+            return;
+        }
+        if !self.is_signed_in() || self.account_preview || self.screenshot.is_some() {
+            return;
+        }
+        let Some(profile) = self.account.clone() else {
+            return;
+        };
+        if user_action {
+            self.friends_busy = true;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.friends_rx = Some(rx);
+        let ctx_bg = ctx.clone();
+        std::thread::spawn(move || {
+            let mut profile = profile;
+            let result = friends::run_task(&mut profile, &task);
+            let _ = tx.send(FriendsOutcome {
+                profile,
+                task,
+                result,
+            });
+            ctx_bg.request_repaint();
+        });
+        ctx.request_repaint();
+    }
+
+    pub fn friends_add_by_nickname(&mut self, ctx: &Context) {
+        if self.friends_busy {
+            return;
+        }
+        let nick = self
+            .friends_nick_input
+            .trim()
+            .trim_start_matches('@')
+            .to_lowercase();
+        if nick.is_empty() {
+            self.toast(ToastKind::Info, "Введите ник друга в TheButcherID".to_owned());
+            return;
+        }
+        if !nick.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || nick.len() < 3 {
+            self.toast(
+                ToastKind::Error,
+                "Ник состоит из латинских букв, цифр и «_», от 3 символов".to_owned(),
+            );
+            return;
+        }
+        self.friends_nick_input.clear();
+        self.friends_error = None;
+        self.start_friends_task(friends::FriendsTask::Add(nick), true, ctx);
+    }
+
+    pub fn friends_respond(&mut self, id: &str, accept: bool, ctx: &Context) {
+        if self.friends_busy {
+            return;
+        }
+        self.start_friends_task(
+            friends::FriendsTask::Respond(id.to_owned(), accept),
+            true,
+            ctx,
+        );
+    }
+
+    pub fn friends_cancel(&mut self, id: &str, ctx: &Context) {
+        if self.friends_busy {
+            return;
+        }
+        self.start_friends_task(friends::FriendsTask::Cancel(id.to_owned()), true, ctx);
+    }
+
+    pub fn friends_remove(&mut self, id: &str, ctx: &Context) {
+        if self.friends_busy {
+            return;
+        }
+        self.start_friends_task(friends::FriendsTask::Remove(id.to_owned()), true, ctx);
+    }
+
+    pub fn friends_play_invite(&mut self, id: &str, ctx: &Context) {
+        if self.friends_busy || !self.is_signed_in() {
+            return;
+        }
+        self.start_friends_task(
+            friends::FriendsTask::PlayInvite(id.to_owned()),
+            true,
+            ctx,
+        );
+    }
+
+    pub fn friends_play_respond(&mut self, id: &str, accept: bool, ctx: &Context) {
+        if self.friends_busy || !self.is_signed_in() {
+            return;
+        }
+        self.start_friends_task(
+            friends::FriendsTask::PlayRespond(id.to_owned(), accept),
+            true,
+            ctx,
+        );
+    }
+
+    pub fn friends_play_cancel(&mut self, id: &str, ctx: &Context) {
+        if self.friends_busy || !self.is_signed_in() {
+            return;
+        }
+        self.start_friends_task(
+            friends::FriendsTask::PlayCancel(id.to_owned()),
+            true,
+            ctx,
+        );
+    }
+
+    pub fn friends_play_end(&mut self, id: &str, ctx: &Context) {
+        if self.friends_busy || !self.is_signed_in() {
+            return;
+        }
+        self.start_friends_task(
+            friends::FriendsTask::PlayEnd(id.to_owned()),
+            true,
+            ctx,
+        );
+    }
+
+    pub fn friends_join_friend(&mut self, id: &str, ctx: &Context) {
+        let Some(friend) = self.friends.friend(id) else {
+            return;
+        };
+        if !friend.is_hosting_relay() {
+            self.toast(ToastKind::Info, "У друга пока нет открытой комнаты".to_owned());
+            return;
+        }
+        let code = friend.join_code.trim().to_owned();
+        self.start_coop_join(&code, ctx);
+    }
+
+    fn friend_name_for(&self, id: &str) -> String {
+        self.friends
+            .friend(id)
+            .map(|f| f.username.clone())
+            .filter(|u| !u.is_empty())
+            .map(|u| format!("@{u}"))
+            .unwrap_or_else(|| "другом".to_owned())
+    }
+
+    fn handle_friends_task_success(
+        &mut self,
+        task: &friends::FriendsTask,
+        previous: Option<&friends::FriendsState>,
+        ctx: &Context,
+    ) {
+        match task {
+            friends::FriendsTask::Refresh => {}
+            friends::FriendsTask::Add(username) => {
+                let became_friend = self
+                    .friends
+                    .friends
+                    .iter()
+                    .any(|f| f.username.eq_ignore_ascii_case(username))
+                    && !previous
+                        .map(|p| p.friends.iter().any(|f| f.username.eq_ignore_ascii_case(username)))
+                        .unwrap_or(false);
+                if became_friend {
+                    self.toast(
+                        ToastKind::Success,
+                        format!("Теперь вы друзья с @{username}"),
+                    );
+                } else {
+                    self.toast(
+                        ToastKind::Info,
+                        format!("Заявка в друзья отправлена @{username}"),
+                    );
+                }
+            }
+            friends::FriendsTask::Respond(id, accept) => {
+                let name = self.friend_name_for(id);
+                if *accept {
+                    self.toast(ToastKind::Success, format!("Заявка от {name} принята"));
+                } else {
+                    self.toast(ToastKind::Info, format!("Заявка от {name} отклонена"));
+                }
+            }
+            friends::FriendsTask::Cancel(_) => {
+                self.toast(ToastKind::Info, "Заявка в друзья отменена".to_owned());
+            }
+            friends::FriendsTask::Remove(id) => {
+                let name = self.friend_name_for(id);
+                self.toast(ToastKind::Info, format!("{name} удалён из друзей"));
+            }
+            friends::FriendsTask::PlayInvite(id) => {
+                let name = self.friend_name_for(id);
+                self.toast(
+                    ToastKind::Info,
+                    format!("Приглашение отправлено {name} · создаём комнату…"),
+                );
+                self.start_coop_host(ctx);
+            }
+            friends::FriendsTask::PlayRespond(id, accept) => {
+                let name = self.friend_name_for(id);
+                if *accept {
+                    self.toast(ToastKind::Info, format!("Подключаемся к игре {name}…"));
+                    self.friends_auto_join = Some(id.clone());
+                    self.friends_auto_join_at = Some(Instant::now());
+                    self.try_auto_join(ctx);
+                } else {
+                    self.toast(ToastKind::Info, "Приглашение отклонено".to_owned());
+                }
+            }
+            friends::FriendsTask::PlayCancel(_) => {
+                self.toast(ToastKind::Info, "Приглашение отменено".to_owned());
+            }
+            friends::FriendsTask::PlayEnd(id) => {
+                let name = self.friend_name_for(id);
+                self.toast(ToastKind::Info, format!("Совместная игра с {name} завершена"));
+            }
+        }
+    }
+
+    fn update_friend_notifications(
+        &mut self,
+        previous: Option<&friends::FriendsState>,
+        ctx: &Context,
+    ) {
+        let request_ids: Vec<String> = self
+            .friends
+            .incoming_requests
+            .iter()
+            .map(|f| f.id.clone())
+            .collect();
+        let invite_ids: Vec<String> = self
+            .friends
+            .incoming_play_invites
+            .iter()
+            .map(|f| f.id.clone())
+            .collect();
+        if previous.is_none() {
+            self.friends_seen_requests = request_ids.into_iter().collect();
+            self.friends_seen_invites = invite_ids.into_iter().collect();
+            return;
+        }
+        let mut notices: Vec<(ToastKind, String)> = Vec::new();
+        let mut desktop: Vec<(String, String)> = Vec::new();
+        self.friends_seen_requests
+            .retain(|id| request_ids.iter().any(|x| x == id));
+        for friend in &self.friends.incoming_requests {
+            if self.friends_seen_requests.insert(friend.id.clone()) {
+                let who = if friend.handle().is_empty() {
+                    friend.display_name()
+                } else {
+                    friend.handle()
+                };
+                notices.push((ToastKind::Info, format!("Новая заявка в друзья от {who}")));
+            }
+        }
+        self.friends_seen_invites
+            .retain(|id| invite_ids.iter().any(|x| x == id));
+        for friend in &self.friends.incoming_play_invites {
+            if self.friends_seen_invites.insert(friend.id.clone()) {
+                let who = if friend.handle().is_empty() {
+                    friend.display_name()
+                } else {
+                    friend.handle()
+                };
+                let body = format!("{who} приглашает сыграть вместе в MiStrike");
+                notices.push((ToastKind::Info, body.clone()));
+                desktop.push(("Приглашение в MiStrike".to_owned(), body));
+            }
+        }
+        if let Some(prev) = previous {
+            for friend in &self.friends.friends {
+                if !prev.friends.iter().any(|f| f.id == friend.id) {
+                    let who = if friend.handle().is_empty() {
+                        friend.display_name()
+                    } else {
+                        friend.handle()
+                    };
+                    notices.push((ToastKind::Success, format!("Новый друг: {who}")));
+                }
+            }
+            for friend in &self.friends.play_sessions {
+                if !prev.play_sessions.iter().any(|f| f.id == friend.id) {
+                    let who = if friend.handle().is_empty() {
+                        friend.display_name()
+                    } else {
+                        friend.handle()
+                    };
+                    notices.push((
+                        ToastKind::Success,
+                        format!("Теперь вы играете вместе с {who}"),
+                    ));
+                }
+            }
+        }
+        for (kind, text) in notices {
+            self.toast(kind, text);
+        }
+        for (title, body) in desktop {
+            crate::platform::notify(&title, &body);
+        }
+        ctx.request_repaint();
+    }
+
+    fn poll_friends(&mut self, ctx: &Context) {
+        let mut outcome = None;
+        if let Some(rx) = &self.friends_rx {
+            match rx.try_recv() {
+                Ok(value) => outcome = Some(value),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.friends_rx = None;
+                    self.friends_busy = false;
+                    self.friends_error = Some("Связь с TheButcherID прервана.".to_owned());
+                }
+            }
+        }
+        if let Some(outcome) = outcome {
+            self.friends_rx = None;
+            self.friends_busy = false;
+            self.friends_poll_at = Instant::now();
+            let same_account = self
+                .account
+                .as_ref()
+                .map(|p| p.id == outcome.profile.id)
+                .unwrap_or(false);
+            if same_account {
+                self.apply_account_profile(outcome.profile);
+                match outcome.result {
+                    Ok(state) => {
+                        let previous = if self.friends_loaded {
+                            Some(self.friends.clone())
+                        } else {
+                            None
+                        };
+                        self.friends = state;
+                        self.friends_loaded = true;
+                        self.friends_error = None;
+                        self.handle_friends_task_success(
+                            &outcome.task,
+                            previous.as_ref(),
+                            ctx,
+                        );
+                        self.update_friend_notifications(previous.as_ref(), ctx);
+                    }
+                    Err(err) => {
+                        self.friends_error = Some(err.clone());
+                        if !matches!(outcome.task, friends::FriendsTask::Refresh) {
+                            self.toast(ToastKind::Error, err);
+                        }
+                    }
+                }
+            }
+            ctx.request_repaint();
+        }
+
+        if self.is_signed_in() && !self.account_preview && self.screenshot.is_none() {
+            let interval = if self.friends_auto_join.is_some() {
+                2
+            } else if self.page == Page::Friends {
+                4
+            } else {
+                12
+            };
+            if self.friends_rx.is_none()
+                && self.friends_poll_at.elapsed() >= Duration::from_secs(interval)
+            {
+                self.start_friends_task(friends::FriendsTask::Refresh, false, ctx);
+            }
+        }
+        self.try_auto_join(ctx);
+    }
+
+    fn try_auto_join(&mut self, ctx: &Context) {
+        let Some(friend_id) = self.friends_auto_join.clone() else {
+            return;
+        };
+        if let Some(friend) = self.friends.friend(&friend_id).cloned() {
+            if friend.is_hosting_relay() {
+                let code = friend.join_code.trim().to_owned();
+                self.friends_auto_join = None;
+                self.friends_auto_join_at = None;
+                self.start_coop_join(&code, ctx);
+                return;
+            }
+        }
+        if self
+            .friends_auto_join_at
+            .map(|at| at.elapsed().as_secs_f32() > 90.0)
+            .unwrap_or(true)
+        {
+            self.friends_auto_join = None;
+            self.friends_auto_join_at = None;
+            self.toast(
+                ToastKind::Info,
+                "Комната друга пока не готова. Попробуйте ещё раз.".to_owned(),
+            );
+        }
+    }
+
+    fn poll_coop(&mut self, ctx: &Context) {
+        if self.coop_poll_at.elapsed() < Duration::from_millis(700) {
+            return;
+        }
+        self.coop_poll_at = Instant::now();
+        if self.running.is_some() {
+            if let Some(status) = friends::read_coop_status() {
+                let fresh = now_unix() - status.updated_at <= 15;
+                if fresh {
+                    if !status.error.is_empty() && status.error != self.coop_last_error {
+                        self.toast(
+                            ToastKind::Error,
+                            format!("Сетевая игра: {}", status.error),
+                        );
+                    }
+                    self.coop_last_error = status.error.clone();
+                    let changed = self
+                        .coop
+                        .as_ref()
+                        .map(|c| {
+                            c.state != status.state
+                                || c.join_code != status.join_code
+                                || c.lobby_count != status.lobby_count
+                                || c.error != status.error
+                        })
+                        .unwrap_or(true);
+                    self.coop = Some(status);
+                    if changed {
+                        ctx.request_repaint();
+                    }
+                }
+            }
+        } else if self.coop.is_some() {
+            self.coop = None;
+            self.coop_last_error.clear();
+            ctx.request_repaint();
+        }
+    }
+
+    fn presence_snapshot(&self) -> (&'static str, String, i64) {
+        if self.running.is_some() {
+            if let Some(coop) = &self.coop {
+                if coop.hosting_relay() {
+                    return (
+                        "hosting",
+                        coop.join_code.trim().to_uppercase(),
+                        coop.lobby_count.max(1),
+                    );
+                }
+                match coop.state.as_str() {
+                    "joining" | "starting_host" => return ("joining", String::new(), 0),
+                    "joined" => return ("joined", String::new(), 0),
+                    _ => {}
+                }
+            }
+            ("in_game", String::new(), 0)
+        } else {
+            ("online", String::new(), 0)
+        }
+    }
+
+    fn poll_presence(&mut self) {
+        let Some(rx) = self.presence_rx.as_ref() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(outcome) => {
+                self.presence_rx = None;
+                self.apply_account_profile(outcome.profile);
+                let _ = outcome.result;
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.presence_rx = None;
+            }
+        }
+    }
+
+    fn update_presence(&mut self, ctx: &Context) {
+        self.poll_presence();
+        if !self.is_signed_in() || self.account_preview || self.screenshot.is_some() {
+            return;
+        }
+        let (state, code, lobby) = self.presence_snapshot();
+        let key = format!("{state}|{code}");
+        let due = key != self.presence_last_key
+            || self.presence_last_sent.elapsed().as_secs_f32() >= 8.0;
+        if !due || self.presence_rx.is_some() {
+            return;
+        }
+        let Some(profile) = self.account.clone() else {
+            return;
+        };
+        self.presence_last_key = key;
+        self.presence_last_sent = Instant::now();
+        let state_owned = state.to_owned();
+        let (tx, rx) = mpsc::channel();
+        self.presence_rx = Some(rx);
+        let ctx_bg = ctx.clone();
+        std::thread::spawn(move || {
+            let mut profile = profile;
+            let result = friends::update_presence(&mut profile, &state_owned, &code, lobby);
+            let _ = tx.send(PresenceOutcome { profile, result });
+            ctx_bg.request_repaint();
+        });
+    }
+
+    fn start_coop_host(&mut self, ctx: &Context) {
+        if self.running.is_some() {
+            match friends::write_coop_command("host", "") {
+                Ok(()) => self.toast(ToastKind::Info, "Создаю комнату в MiStrike…".to_owned()),
+                Err(err) => self.toast(
+                    ToastKind::Error,
+                    format!("Не удалось передать команду игре: {err}"),
+                ),
+            }
+            self.presence_last_sent = Instant::now() - Duration::from_secs(30);
+            ctx.request_repaint();
+            return;
+        }
+        if self.download.is_some() {
+            self.toast(ToastKind::Info, "Дождитесь окончания загрузки MiStrike".to_owned());
+            return;
+        }
+        if !self.check.is_valid() {
+            self.toast(
+                ToastKind::Info,
+                "Сначала установите MiStrike, чтобы играть вместе".to_owned(),
+            );
+            self.begin_install(ctx);
+            return;
+        }
+        self.pending_coop_launch = Some(CoopLaunch {
+            host: true,
+            code: String::new(),
+        });
+        self.start_game(ctx, None);
+        self.presence_last_sent = Instant::now() - Duration::from_secs(30);
+        ctx.request_repaint();
+    }
+
+    fn start_coop_join(&mut self, code: &str, ctx: &Context) {
+        let code = code.trim().to_uppercase();
+        if code.len() < 4 {
+            self.toast(ToastKind::Error, "Некорректный код комнаты".to_owned());
+            return;
+        }
+        if self.running.is_some() {
+            match friends::write_coop_command("join", &code) {
+                Ok(()) => self.toast(
+                    ToastKind::Info,
+                    format!("Подключаюсь к комнате {code}…"),
+                ),
+                Err(err) => self.toast(
+                    ToastKind::Error,
+                    format!("Не удалось передать команду игре: {err}"),
+                ),
+            }
+            self.presence_last_sent = Instant::now() - Duration::from_secs(30);
+            ctx.request_repaint();
+            return;
+        }
+        if self.download.is_some() {
+            self.toast(ToastKind::Info, "Дождитесь окончания загрузки MiStrike".to_owned());
+            return;
+        }
+        if !self.check.is_valid() {
+            self.toast(
+                ToastKind::Info,
+                "Сначала установите MiStrike, чтобы играть вместе".to_owned(),
+            );
+            self.begin_install(ctx);
+            return;
+        }
+        self.pending_coop_launch = Some(CoopLaunch {
+            host: false,
+            code,
+        });
+        self.start_game(ctx, None);
+        self.presence_last_sent = Instant::now() - Duration::from_secs(30);
+        ctx.request_repaint();
+    }
+
+    pub fn set_autostart(&mut self, enabled: bool, ctx: &Context) {
+        if self.settings.autostart == enabled {
+            return;
+        }
+        match settings::apply_autostart(enabled) {
+            Ok(()) => {
+                self.settings.autostart = enabled;
+                self.on_settings_changed();
+                self.toast(
+                    ToastKind::Info,
+                    if enabled {
+                        "Автозапуск включён: лаунчер стартует скрыто в трее".to_owned()
+                    } else {
+                        "Автозапуск отключён".to_owned()
+                    },
+                );
+            }
+            Err(err) => self.toast(ToastKind::Error, format!("Автозапуск: {err}")),
+        }
+        ctx.request_repaint();
+    }
+
     fn handle_hotkeys(&mut self, ctx: &Context) {
         if self.screenshot.is_some() {
             return;
@@ -2728,7 +3686,7 @@ $s.Save()
                 .map(|k| ctx.input(|i| i.key_pressed(k)))
                 .unwrap_or(false)
         };
-        let (k_launch, k_home, k_settings, k_help, k_help_alt, k_back, k_account, k_mibucks) = (
+        let (k_launch, k_home, k_settings, k_help, k_help_alt, k_back, k_account, k_mibucks, k_friends) = (
             pressed(&hk.launch),
             pressed(&hk.home),
             pressed(&hk.settings),
@@ -2737,6 +3695,7 @@ $s.Save()
             pressed(&hk.back),
             pressed(&hk.account),
             pressed(&hk.mibucks),
+            pressed(&hk.friends),
         );
         if k_home {
             self.navigate_to(Page::Home, ctx, None);
@@ -2744,6 +3703,8 @@ $s.Save()
             self.navigate_to(Page::Settings, ctx, None);
         } else if k_mibucks {
             self.navigate_to(Page::MiBucks, ctx, None);
+        } else if k_friends {
+            self.navigate_to(Page::Friends, ctx, None);
         } else if k_account {
             self.navigate_to(Page::Account, ctx, None);
         } else if k_help || k_help_alt {
@@ -2824,6 +3785,25 @@ impl eframe::App for LauncherApp {
         self.last_frame = now;
         self.time = self.time_offset + self.boot_time.elapsed().as_secs_f32();
 
+        if crate::platform::take_show_request() || self.pending_show_window {
+            self.pending_show_window = false;
+            self.hidden_to_tray = false;
+            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+            ctx.request_repaint();
+        }
+        if crate::platform::take_exit_request() {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+        if self.hidden_to_tray {
+            // eframe may present the window once on creation even with
+            // ViewportBuilder::with_visible(false); keep it hidden until the
+            // tray icon requests it.
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        }
+
         // Smooth popup menu animation (fade + slide).
         let menu_target = if self.game_menu_open { 1.0 } else { 0.0 };
         let diff = menu_target - self.game_menu_t;
@@ -2844,6 +3824,18 @@ impl eframe::App for LauncherApp {
         self.maybe_auto_check_updates(ctx);
         self.poll_account(ctx);
         self.poll_progress();
+        if self.mibucks_embed.pending_ticket
+            && self.progress_rx.is_none()
+            && self.is_signed_in()
+            && !self.account_preview
+            && self.screenshot.is_none()
+        {
+            self.start_progress_sync(ProgressOp::AutoLink, ctx);
+        }
+        self.poll_auto_launch(ctx);
+        self.poll_coop(ctx);
+        self.poll_friends(ctx);
+        self.update_presence(ctx);
         // The game writes its MiBucks wallet while running: pick up fresh values.
         if self.wallet_poll_at.elapsed().as_secs_f32() >= 2.0 {
             self.wallet_poll_at = Instant::now();
@@ -2874,7 +3866,9 @@ impl eframe::App for LauncherApp {
         }
         #[cfg(windows)]
         self.pump_profile_webview(ctx);
-        if self.page == Page::MiBucks && !self.is_signed_in() {
+        #[cfg(windows)]
+        self.pump_mibucks_webview(ctx);
+        if matches!(self.page, Page::MiBucks | Page::Friends) && !self.is_signed_in() {
             self.navigate_to(Page::Account, ctx, None);
         }
 
@@ -2991,6 +3985,7 @@ impl eframe::App for LauncherApp {
                         Page::Home => views::home::show(self, &mut page_ui, page_rect),
                         Page::Settings => views::settings::show(self, &mut page_ui, page_rect),
                         Page::MiBucks => views::mibucks::show(self, &mut page_ui, page_rect),
+                        Page::Friends => views::friends::show(self, &mut page_ui, page_rect),
                         Page::Help => views::help::show(self, &mut page_ui, page_rect),
                         Page::Account => views::account::show(self, &mut page_ui, page_rect),
                     }
@@ -3039,10 +4034,12 @@ impl eframe::App for LauncherApp {
         self.handle_screenshot(ctx);
         #[cfg(windows)]
         self.sync_profile_webview(ctx, frame);
+        #[cfg(windows)]
+        self.sync_mibucks_webview(ctx, frame);
 
         let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
-        if minimized {
-            ctx.request_repaint_after(Duration::from_millis(120));
+        if minimized || self.hidden_to_tray {
+            ctx.request_repaint_after(Duration::from_millis(150));
         } else {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
@@ -3067,6 +4064,7 @@ fn run_progress_sync(
     op: ProgressOp,
     local_settings: Settings,
     local_settings_ts: i64,
+    want_embed: bool,
 ) -> Result<ProgressOutcome, String> {
     // Best-effort profile refresh + recovered TheButcherID shop history.
     let (me_result, shop_events) = cloud::fetch_client_me_events(&mut profile);
@@ -3109,6 +4107,11 @@ fn run_progress_sync(
     if op == ProgressOp::AutoLink && result.is_ok() {
         bank_events.extend(cloud::fetch_gram_blockblast_events(&mut profile));
     }
+    let embed_ticket = if want_embed {
+        Some(cloud::create_embed_ticket(&mut profile))
+    } else {
+        None
+    };
     Ok(ProgressOutcome {
         profile,
         result,
@@ -3116,6 +4119,7 @@ fn run_progress_sync(
         wallet: wallet::read_wallet(),
         wallet_source,
         bank_events,
+        embed_ticket,
     })
 }
 

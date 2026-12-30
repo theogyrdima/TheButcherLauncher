@@ -17,12 +17,89 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::process::Stdio;
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const PROGRESS_KEY: &str = "mistrike";
 pub const SETTINGS_KEY: &str = "launcher.settings";
 pub const GRAM_GAMES_KEY: &str = "gram-tracker-games";
 pub const DEVICE_NAME: &str = "TheButcherLauncher";
+
+#[derive(Clone)]
+struct CachedTokens {
+    user_id: String,
+    access_token: String,
+    refresh_token: String,
+    access_expires_at: i64,
+}
+
+fn token_cache() -> &'static Mutex<Option<CachedTokens>> {
+    static CACHE: OnceLock<Mutex<Option<CachedTokens>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn api_gate() -> &'static Mutex<()> {
+    static GATE: OnceLock<Mutex<()>> = OnceLock::new();
+    GATE.get_or_init(|| Mutex::new(()))
+}
+
+/// Drops tokens cached for the current process (sign-out / account change).
+pub fn clear_token_cache() {
+    if let Ok(mut cache) = token_cache().lock() {
+        *cache = None;
+    }
+}
+
+/// Shares the newest rotated OAuth tokens between background jobs so parallel
+/// requests never lose a rotation. Keeps the profile's own tokens if they are
+/// newer than the cached ones (for example after reading a fresh account.json).
+pub(crate) fn sync_profile_tokens(profile: &mut AccountProfile) {
+    if profile.id.trim().is_empty() {
+        return;
+    }
+    let Ok(mut cache) = token_cache().lock() else {
+        return;
+    };
+    match cache.as_mut() {
+        Some(cached) if cached.user_id == profile.id => {
+            if profile.access_token.trim().is_empty()
+                || cached.access_expires_at >= profile.access_expires_at
+            {
+                if !cached.access_token.is_empty() {
+                    profile.access_token = cached.access_token.clone();
+                }
+                profile.refresh_token = cached.refresh_token.clone();
+                profile.access_expires_at = cached.access_expires_at;
+            } else {
+                cached.access_token = profile.access_token.clone();
+                cached.refresh_token = profile.refresh_token.clone();
+                cached.access_expires_at = profile.access_expires_at;
+            }
+        }
+        _ => {
+            *cache = Some(CachedTokens {
+                user_id: profile.id.clone(),
+                access_token: profile.access_token.clone(),
+                refresh_token: profile.refresh_token.clone(),
+                access_expires_at: profile.access_expires_at,
+            });
+        }
+    }
+}
+
+fn remember_tokens(profile: &AccountProfile) {
+    if profile.id.trim().is_empty() {
+        return;
+    }
+    if let Ok(mut cache) = token_cache().lock() {
+        *cache = Some(CachedTokens {
+            user_id: profile.id.clone(),
+            access_token: profile.access_token.clone(),
+            refresh_token: profile.refresh_token.clone(),
+            access_expires_at: profile.access_expires_at,
+        });
+    }
+}
 
 fn unix_now() -> i64 {
     SystemTime::now()
@@ -48,7 +125,7 @@ fn api_url(path: &str) -> String {
     format!("{}{}", account::thebutcherid_base_url(), path)
 }
 
-fn api_error_text(value: &Value, status: u16) -> String {
+pub(crate) fn api_error_text(value: &Value, status: u16) -> String {
     if let Some(message) = value
         .get("error_description")
         .and_then(Value::as_str)
@@ -155,6 +232,7 @@ fn apply_token_payload(profile: &mut AccountProfile, value: &Value) -> Result<()
     if let Some(account) = value.get("account") {
         apply_account_payload(profile, account);
     }
+    remember_tokens(profile);
     Ok(())
 }
 
@@ -264,12 +342,42 @@ pub fn refresh_tokens(profile: &mut AccountProfile) -> Result<(), String> {
     apply_token_payload(profile, &value)
 }
 
+pub(crate) fn client_api(
+    profile: &mut AccountProfile,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<(u16, Value), String> {
+    api_request(profile, method, path, body)
+}
+
+/// Creates a one-time ticket that opens the embedded TheButcherID MiBucks
+/// section in WebView2 with a fresh web session (the ticket is valid 2 min).
+pub fn create_embed_ticket(profile: &mut AccountProfile) -> Result<String, String> {
+    let (status, value) = api_request(profile, "POST", "/api/client/embed-ticket", Some(&json!({})))?;
+    if status != 200 {
+        return Err(api_error_text(&value, status));
+    }
+    value
+        .get("ticket")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|ticket| !ticket.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "TheButcherID не выдал код доступа к разделу.".to_owned())
+}
+
 fn api_request(
     profile: &mut AccountProfile,
     method: &str,
     path: &str,
     body: Option<&Value>,
 ) -> Result<(u16, Value), String> {
+    // OAuth refresh tokens rotate on every refresh. Serialize TheButcherID
+    // requests and share the latest tokens so background jobs (cloud sync,
+    // friends, presence, embedded MiBucks) never race each other.
+    let _gate = api_gate().lock().unwrap_or_else(|poison| poison.into_inner());
+    sync_profile_tokens(profile);
     if profile.access_token.trim().is_empty() || unix_now() >= profile.access_expires_at - 30 {
         refresh_tokens(profile)?;
     }

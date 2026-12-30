@@ -207,10 +207,10 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
     let inner_x = files.left() + 20.0;
     let inner_w = files.width() - 40.0;
 
-    paint_text(&p, Pos2::new(inner_x, files.top() + 48.0), Align2::LEFT_CENTER, "Файл настроек", text(11.2), DIM, 0.05, f32::INFINITY, None);
-    let box1 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 60.0), vec2(inner_w, 38.0));
+    paint_text(&p, Pos2::new(inner_x, files.top() + 44.0), Align2::LEFT_CENTER, "Файл настроек", text(11.2), DIM, 0.05, f32::INFINITY, None);
+    let box1 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 54.0), vec2(inner_w, 34.0));
     path_box(&p, box1, &app.settings_path.display().to_string());
-    let btn1 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 102.0), vec2(inner_w, 38.0));
+    let btn1 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 94.0), vec2(inner_w, 34.0));
     let open_cfg = Button::new("open_settings_folder", "Открыть папку настроек")
         .icon(Icon::Folder)
         .font_size(13.4)
@@ -221,11 +221,11 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         app.open_settings_folder(&ctx, pos);
     }
 
-    paint_text(&p, Pos2::new(inner_x, files.top() + 157.0), Align2::LEFT_CENTER, "Папка с игрой", text(11.2), DIM, 0.05, f32::INFINITY, None);
+    paint_text(&p, Pos2::new(inner_x, files.top() + 144.0), Align2::LEFT_CENTER, "Папка с игрой", text(11.2), DIM, 0.05, f32::INFINITY, None);
     let game_dir = settings::file_parent_display(&settings::clean_path(&app.settings.game_path));
-    let box2 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 169.0), vec2(inner_w, 38.0));
+    let box2 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 154.0), vec2(inner_w, 34.0));
     path_box(&p, box2, &game_dir);
-    let btn2 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 211.0), vec2(inner_w, 38.0));
+    let btn2 = Rect::from_min_size(Pos2::new(inner_x, files.top() + 194.0), vec2(inner_w, 34.0));
     let open_game = Button::new("help_open_game_folder", "Открыть папку с игрой")
         .icon(Icon::External)
         .font_size(13.4)
@@ -236,7 +236,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         app.open_game_folder(&ctx, pos);
     }
 
-    let note_y = files.bottom() - 24.0;
+    let note_y = files.bottom() - 18.0;
     icons::status_dot(&p, Pos2::new(inner_x + 3.0, note_y), 2.6, GREEN, app.time, 0.7, false, 0.0);
     paint_text(
         &p,

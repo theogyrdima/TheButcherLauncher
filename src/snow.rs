@@ -102,24 +102,15 @@ pub fn ledges_for(page: Page, tag_pill: Option<Rect>, hide_account_main_snow: bo
             });
         }
         Page::MiBucks => {
-            // Mirrors the three cards in views/mibucks.rs.
-            let (bank, overview, history) = crate::views::mibucks::card_rects();
+            // The embedded TheButcherID page paints its own cards inside a
+            // WebView2 child window, so launcher snow caps stay off this page.
+        }
+        Page::Friends => {
+            let add = crate::views::friends::add_card_rect_for(m);
             out.push(Ledge {
-                x0: bank.left(),
-                x1: bank.right(),
-                y: bank.top(),
-                radius: 20.0,
-            });
-            out.push(Ledge {
-                x0: overview.left(),
-                x1: overview.right(),
-                y: overview.top(),
-                radius: 16.0,
-            });
-            out.push(Ledge {
-                x0: history.left(),
-                x1: history.right(),
-                y: history.top(),
+                x0: add.left(),
+                x1: add.right(),
+                y: add.top(),
                 radius: 16.0,
             });
         }

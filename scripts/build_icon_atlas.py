@@ -14,7 +14,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 SVG_DIR = ROOT / "assets" / "icons"
 OUT = ROOT / "assets" / "icons.png"
-CELL = 64
+CELL = 60
 
 ORDER = [
     "home",
@@ -49,6 +49,7 @@ ORDER = [
     "arrow_up_right",
     "chart",
     "monitor",
+    "users",
 ]
 
 CHROME_CANDIDATES = [
@@ -89,7 +90,7 @@ def main() -> None:
 html,body{{margin:0;padding:0;background:transparent;overflow:hidden}}
 .row{{display:flex;width:{len(ORDER)*CELL}px;height:{CELL}px}}
 .cell{{width:{CELL}px;height:{CELL}px;display:flex;align-items:center;justify-content:center;flex:none}}
-.cell svg{{width:52px;height:52px;display:block}}
+.cell svg{{width:48px;height:48px;display:block}}
 </style></head><body><div class="row">{cells}</div></body></html>"""
     tmp = Path(tempfile.mkdtemp(prefix="butcher-icons-"))
     html_path = tmp / "atlas.html"

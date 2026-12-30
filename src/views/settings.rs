@@ -179,58 +179,62 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         }
     }
 
-    // ---- Card 4: festive effects + Discord (140 px, two columns) ---------
-    let c4 = Rect::from_min_size(Pos2::new(rect.left(), c3.bottom() + 10.0), vec2(rect.width(), 140.0));
+    // ---- Card 4: festive effects + Discord + autostart (164 px, 3 cols) ---
+    let c4 = Rect::from_min_size(Pos2::new(rect.left(), c3.bottom() + 10.0), vec2(rect.width(), 164.0));
     fx::card(&p, c4, 16.0, card_fill());
-    let mid_x = c4.center().x;
-    p.line_segment(
-        [Pos2::new(mid_x, c4.top() + 14.0), Pos2::new(mid_x, c4.bottom() - 14.0)],
-        Stroke::new(1.0_f32, with_alpha(WHITE, 14)),
-    );
+    let third = c4.width() / 3.0;
+    let sep1 = c4.left() + third;
+    let sep2 = c4.left() + third * 2.0;
+    for sx in [sep1, sep2] {
+        p.line_segment(
+            [Pos2::new(sx, c4.top() + 14.0), Pos2::new(sx, c4.bottom() - 14.0)],
+            Stroke::new(1.0_f32, with_alpha(WHITE, 14)),
+        );
+    }
 
     // Left column: snow + garland.
     let lx = c4.left() + 18.0;
-    let col_w = mid_x - lx - 18.0;
+    let col1_w = sep1 - lx - 14.0;
     let row_y = c4.top() + 25.0;
-    icon_dot(&p, Pos2::new(lx + 13.0, row_y), WHITE, Icon::Snowflake);
-    paint_text(&p, Pos2::new(lx + 33.0, row_y - 0.5), Align2::LEFT_CENTER, "Снег и гирлянда", semibold(14.2), INK, 0.05, f32::INFINITY, None);
+    icon_dot(&p, Pos2::new(lx + 8.0, row_y), WHITE, Icon::Snowflake);
+    paint_text(&p, Pos2::new(lx + 26.0, row_y - 0.5), Align2::LEFT_CENTER, "Снег и гирлянда", semibold(14.0), INK, 0.05, f32::INFINITY, None);
     paint_text(
         &p,
-        Pos2::new(lx, c4.top() + 43.0),
+        Pos2::new(lx, c4.top() + 44.0),
         Align2::LEFT_TOP,
-        "Снег идёт с 1 ноября по 31 января включительно, гирлянда — всегда.",
-        text(11.5),
+        "Снег идёт с 1 ноября по 31 января включительно, гирлянда работает всегда.",
+        text(11.4),
         Color32::from_rgb(160, 161, 167),
         0.05,
-        col_w,
-        Some(16.5),
+        col1_w,
+        Some(16.2),
     );
-    let cy = c4.top() + 104.0;
+    let cy = c4.top() + 116.0;
     icons::draw_icon(&p, Icon::Snowflake, Pos2::new(lx + 5.0, cy), 11.0, WHITE);
     paint_text(
         &p,
         Pos2::new(lx + 15.0, cy - 0.5),
         Align2::LEFT_CENTER,
         "Снег до 31 января включительно",
-        medium(11.3),
+        medium(11.2),
         Color32::from_rgb(222, 222, 226),
         0.1,
         f32::INFINITY,
         None,
     );
 
-    // Right column: Discord Rich Presence.
-    let rx = mid_x + 18.0;
-    let rcol_w = c4.right() - rx - 18.0;
-    icon_dot(&p, Pos2::new(rx + 13.0, row_y), if app.settings.discord_rpc { VIOLET } else { MUTED }, Icon::Discord);
-    paint_text(&p, Pos2::new(rx + 33.0, row_y - 0.5), Align2::LEFT_CENTER, "Discord Rich Presence", semibold(14.2), INK, 0.05, f32::INFINITY, None);
-    let sw2 = Rect::from_min_size(Pos2::new(c4.right() - 18.0 - 44.0, row_y - 13.0), vec2(44.0, 26.0));
+    // Middle column: Discord Rich Presence.
+    let mx = sep1 + 14.0;
+    let col2_w = sep2 - mx - 14.0;
+    icon_dot(&p, Pos2::new(mx + 8.0, row_y), if app.settings.discord_rpc { VIOLET } else { MUTED }, Icon::Discord);
+    paint_text(&p, Pos2::new(mx + 26.0, row_y - 0.5), Align2::LEFT_CENTER, "Discord Rich Presence", semibold(14.0), INK, 0.05, f32::INFINITY, None);
+    let sw2 = Rect::from_min_size(Pos2::new(sep2 - 14.0 - 44.0, row_y - 13.0), vec2(44.0, 26.0));
     if widgets::switch(ui, sw2, "discord_switch", app.settings.discord_rpc).clicked() {
         app.settings.discord_rpc = !app.settings.discord_rpc;
         app.on_settings_changed();
     }
 
-    let sy = c4.top() + 60.0;
+    let sy = c4.top() + 62.0;
     let (col, status_label, spinner): (Color32, String, bool) = if !app.settings.discord_rpc {
         (MUTED, "Rich Presence выключен".to_owned(), false)
     } else {
@@ -238,29 +242,63 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
             DiscordState::Connected => (GREEN, "Подключено · статус виден в Discord".to_owned(), false),
             DiscordState::Connecting => (AMBER, "Подключение к Discord…".to_owned(), true),
             DiscordState::NoAppId => (MUTED, "Не подключено".to_owned(), false),
-            DiscordState::NoDiscord => (AMBER, "Discord не запущен · ожидаем подключения".to_owned(), false),
+            DiscordState::NoDiscord => (AMBER, "Discord не запущен · ждём".to_owned(), false),
             DiscordState::Disabled => (MUTED, "Rich Presence выключен".to_owned(), false),
             DiscordState::Error(e) => (ERROR, format!("Ошибка Discord: {e}"), false),
         }
     };
     if spinner {
-        icons::spinner(&p, Pos2::new(rx + 4.0, sy), 4.4, 1.6, app.time * 360.0, col);
+        icons::spinner(&p, Pos2::new(mx + 4.0, sy), 4.4, 1.6, app.time * 360.0, col);
     } else if matches!(app.discord.state, DiscordState::Connected) && app.settings.discord_rpc {
-        icons::status_dot(&p, Pos2::new(rx + 4.0, sy), 3.0, col, app.time, 0.85, false, 0.2);
+        icons::status_dot(&p, Pos2::new(mx + 4.0, sy), 3.0, col, app.time, 0.85, false, 0.2);
     } else {
-        p.circle_filled(Pos2::new(rx + 4.0, sy), 3.0, col);
+        p.circle_filled(Pos2::new(mx + 4.0, sy), 3.0, col);
     }
-    paint_text(&p, Pos2::new(rx + 15.0, sy - 0.5), Align2::LEFT_CENTER, &status_label, medium(11.6), mix(col, WHITE, 0.35), 0.05, f32::INFINITY, None);
+    paint_text(&p, Pos2::new(mx + 15.0, sy - 0.5), Align2::LEFT_CENTER, &status_label, medium(11.4), mix(col, WHITE, 0.35), 0.05, col2_w - 16.0, None);
     paint_text(
         &p,
-        Pos2::new(rx, c4.top() + 82.0),
+        Pos2::new(mx, c4.top() + 84.0),
         Align2::LEFT_TOP,
-        "Application ID уже встроен в лаунчер. Запустите Discord — статус появится автоматически.",
-        text(11.3),
+        "Application ID уже встроен. Запустите Discord — статус появится автоматически.",
+        text(11.2),
         Color32::from_rgb(153, 153, 160),
         0.05,
-        rcol_w,
-        Some(16.2),
+        col2_w,
+        Some(16.0),
+    );
+
+    // Right column: Windows autostart (hidden in tray).
+    let rx = sep2 + 14.0;
+    let col3_w = c4.right() - rx - 18.0;
+    icon_dot(&p, Pos2::new(rx + 8.0, row_y), if app.settings.autostart { GREEN } else { MUTED }, Icon::Monitor);
+    paint_text(&p, Pos2::new(rx + 26.0, row_y - 0.5), Align2::LEFT_CENTER, "Автозапуск", semibold(14.0), INK, 0.05, f32::INFINITY, None);
+    let sw3 = Rect::from_min_size(Pos2::new(c4.right() - 18.0 - 44.0, row_y - 13.0), vec2(44.0, 26.0));
+    if widgets::switch(ui, sw3, "autostart_switch", app.settings.autostart).clicked() {
+        app.set_autostart(!app.settings.autostart, &ctx);
+    }
+    let auto_col = if app.settings.autostart { GREEN } else { MUTED };
+    icons::status_dot(&p, Pos2::new(rx + 4.0, sy), 3.0, auto_col, app.time, 0.85, false, 0.2);
+    paint_text(
+        &p,
+        Pos2::new(rx + 15.0, sy - 0.5),
+        Align2::LEFT_CENTER,
+        if app.settings.autostart { "Автозапуск включён" } else { "Автозапуск выключен" },
+        medium(11.4),
+        mix(auto_col, WHITE, 0.35),
+        0.05,
+        col3_w - 16.0,
+        None,
+    );
+    paint_text(
+        &p,
+        Pos2::new(rx, c4.top() + 84.0),
+        Align2::LEFT_TOP,
+        "Скрытый запуск в трее при входе в Windows. Открыть лаунчер можно по значку в трее.",
+        text(11.2),
+        Color32::from_rgb(153, 153, 160),
+        0.05,
+        col3_w,
+        Some(16.0),
     );
 
     // ---- Footer -----------------------------------------------------------

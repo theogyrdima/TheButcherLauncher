@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use std::time::SystemTime;
 
 pub const APP_NAME: &str = "TheButcherLauncher";
-pub const APP_VERSION: &str = "1.9.0";
+pub const APP_VERSION: &str = "1.10.0";
 pub const SETTINGS_DIR_NAME: &str = "TheButcherLauncher";
 
 /// Built-in Discord Application ID of TheButcherLauncher.
@@ -60,6 +60,7 @@ pub struct Hotkeys {
     pub back: String,
     pub account: String,
     pub mibucks: String,
+    pub friends: String,
 }
 
 impl Default for Hotkeys {
@@ -73,11 +74,12 @@ impl Default for Hotkeys {
             back: "Escape".to_owned(),
             account: "4".to_owned(),
             mibucks: "3".to_owned(),
+            friends: "6".to_owned(),
         }
     }
 }
 
-pub const HOTKEY_ACTIONS: usize = 8;
+pub const HOTKEY_ACTIONS: usize = 9;
 
 impl Hotkeys {
     /// Short descriptions shown in the "Горячие клавиши" card.
@@ -86,6 +88,7 @@ impl Hotkeys {
         "Главная",
         "Настройки",
         "MiBucks",
+        "Друзья",
         "Аккаунт",
         "Помощь",
         "Помощь (доп.)",
@@ -98,9 +101,10 @@ impl Hotkeys {
             1 => &self.home,
             2 => &self.settings,
             3 => &self.mibucks,
-            4 => &self.account,
-            5 => &self.help,
-            6 => &self.help_alt,
+            4 => &self.friends,
+            5 => &self.account,
+            6 => &self.help,
+            7 => &self.help_alt,
             _ => &self.back,
         }
     }
@@ -111,9 +115,10 @@ impl Hotkeys {
             1 => self.home = key.to_owned(),
             2 => self.settings = key.to_owned(),
             3 => self.mibucks = key.to_owned(),
-            4 => self.account = key.to_owned(),
-            5 => self.help = key.to_owned(),
-            6 => self.help_alt = key.to_owned(),
+            4 => self.friends = key.to_owned(),
+            5 => self.account = key.to_owned(),
+            6 => self.help = key.to_owned(),
+            7 => self.help_alt = key.to_owned(),
             _ => self.back = key.to_owned(),
         }
     }
@@ -135,6 +140,11 @@ impl Hotkeys {
 /// visual sidebar order (3 = MiBucks, 4 = Account, 5 = Help). Custom bindings
 /// are left untouched.
 pub fn migrate_hotkeys(hk: &mut Hotkeys) -> bool {
+    let mut changed = false;
+    if hk.friends.trim().is_empty() {
+        hk.friends = "6".to_owned();
+        changed = true;
+    }
     if hk.home == "1"
         && hk.settings == "2"
         && hk.help == "3"
@@ -143,10 +153,9 @@ pub fn migrate_hotkeys(hk: &mut Hotkeys) -> bool {
     {
         hk.mibucks = "3".to_owned();
         hk.help = "5".to_owned();
-        true
-    } else {
-        false
+        changed = true;
     }
+    changed
 }
 
 /// Display label for a stored hotkey id ("Escape" → "Esc", "Space" → "Пробел", ...).
@@ -182,6 +191,8 @@ pub struct Settings {
     pub hotkeys: Hotkeys,
     /// Discord Rich Presence integration.
     pub discord_rpc: bool,
+    /// Start TheButcherLauncher hidden in the tray when signing in to Windows.
+    pub autostart: bool,
 }
 
 impl Default for Settings {
@@ -192,6 +203,7 @@ impl Default for Settings {
             after_launch: AfterLaunch::Minimize,
             hotkeys: Hotkeys::default(),
             discord_rpc: true,
+            autostart: false,
         }
     }
 }
@@ -223,6 +235,60 @@ impl Settings {
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
         fs::write(path, json)
+    }
+}
+
+/// Registers (or removes) the launcher in the current user's Windows Run key.
+/// Hidden start is passed as `--hidden`; the tray icon is always available to
+/// open the launcher again.
+pub fn apply_autostart(enabled: bool) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        let _ = enabled;
+        return Err("Автозапуск поддерживается только в Windows".to_owned());
+    }
+    #[cfg(windows)]
+    {
+        const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+        const VALUE: &str = "TheButcherLauncher";
+        if enabled {
+            let exe = std::env::current_exe()
+                .map_err(|e| format!("Не удалось определить путь лаунчера: {e}"))?;
+            let command = format!("\"{}\" --hidden", exe.display());
+            let out = crate::game_update::hidden_command("reg.exe")
+                .args([
+                    "add",
+                    RUN_KEY,
+                    "/v",
+                    VALUE,
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &command,
+                    "/f",
+                ])
+                .output()
+                .map_err(|e| format!("Не удалось запустить reg.exe: {e}"))?;
+            if !out.status.success() {
+                return Err("Windows не приняла запись автозапуска".to_owned());
+            }
+        } else {
+            let exists = crate::game_update::hidden_command("reg.exe")
+                .args(["query", RUN_KEY, "/v", VALUE])
+                .output()
+                .map(|out| out.status.success())
+                .unwrap_or(false);
+            if exists {
+                let out = crate::game_update::hidden_command("reg.exe")
+                    .args(["delete", RUN_KEY, "/v", VALUE, "/f"])
+                    .output()
+                    .map_err(|e| format!("Не удалось запустить reg.exe: {e}"))?;
+                if !out.status.success() {
+                    return Err("Windows не дала удалить автозапуск".to_owned());
+                }
+            }
+        }
+        Ok(())
     }
 }
 

@@ -7,10 +7,14 @@ mod audio;
 mod cloud;
 mod firebase;
 mod discord;
+mod friends;
 mod fx;
 mod game_backup;
 mod game_update;
 mod icons;
+#[cfg(windows)]
+mod mibucks_webview;
+mod platform;
 #[cfg(windows)]
 mod profile_webview;
 mod settings;
@@ -40,6 +44,7 @@ fn parse_cli() -> LaunchOptions {
                 opts.initial_page = match args[i + 1].to_lowercase().as_str() {
                     "settings" => Page::Settings,
                     "mibucks" => Page::MiBucks,
+                    "friends" => Page::Friends,
                     "help" => Page::Help,
                     "account" => Page::Account,
                     _ => Page::Home,
@@ -64,6 +69,14 @@ fn parse_cli() -> LaunchOptions {
                     has_time = true;
                 }
                 i += 2;
+            }
+            "--launch" | "--play" => {
+                opts.auto_launch = true;
+                i += 1;
+            }
+            "--hidden" | "--tray" | "--background" => {
+                opts.start_hidden = true;
+                i += 1;
             }
             "--frames" if i + 1 < args.len() => {
                 if let Ok(v) = args[i + 1].parse::<u32>() {
@@ -98,6 +111,7 @@ fn load_window_icon() -> egui::IconData {
 fn main() -> eframe::Result<()> {
     let opts = parse_cli();
 
+    let start_hidden = opts.start_hidden && opts.screenshot.is_none();
     let viewport = egui::ViewportBuilder::default()
         .with_title(settings::APP_NAME)
         .with_inner_size([WIN_W, WIN_H])
@@ -107,6 +121,7 @@ fn main() -> eframe::Result<()> {
         .with_decorations(false)
         .with_transparent(true)
         .with_taskbar(true)
+        .with_visible(!start_hidden)
         .with_icon(Arc::new(load_window_icon()));
 
     let native_options = eframe::NativeOptions {
