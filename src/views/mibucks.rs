@@ -53,7 +53,7 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         app.refresh_mibucks_embed(ui.ctx());
     }
 
-    if app.mibucks_embed.shown {
+    if app.mibucks_embed.shown || app.mibucks_embed.ready {
         return;
     }
 

@@ -374,6 +374,7 @@ pub struct MibucksEmbedState {
     pub pending_ticket: bool,
     pub failed: bool,
     pub shown: bool,
+    pub ready: bool,
     pub settle_frames: u8,
     #[cfg(windows)]
     pub webview: Option<crate::mibucks_webview::MibucksWebView>,
@@ -1689,7 +1690,7 @@ $s = $ws.CreateShortcut($lnk)
 $s.TargetPath = $target
 $s.WorkingDirectory = Split-Path $target
 $s.IconLocation = $target + ',0'
-$s.Arguments = '--launch'
+$s.Arguments = ''
 $s.Description = 'TheButcherLauncher'
 $s.Save()
 "#;
@@ -2789,6 +2790,7 @@ $s.Save()
         self.mibucks_embed.pending_ticket = false;
         self.mibucks_embed.failed = false;
         self.mibucks_embed.shown = false;
+        self.mibucks_embed.ready = false;
         self.mibucks_embed.settle_frames = 0;
         #[cfg(windows)]
         {
@@ -2861,6 +2863,7 @@ $s.Save()
             && on_page
             && self.page_anim >= 1.0
             && !minimized
+            && !self.hidden_to_tray
             && !self.game_menu_open
             && !screenshot
             && !disabled;
@@ -2880,8 +2883,10 @@ $s.Save()
         };
         if let Some(webview) = self.mibucks_embed.webview.as_mut() {
             webview.sync(ctx, visible_rect);
+            self.mibucks_embed.ready = webview.is_ready();
             self.mibucks_embed.shown = webview.is_shown();
         } else {
+            self.mibucks_embed.ready = false;
             self.mibucks_embed.shown = false;
         }
     }
@@ -3909,6 +3914,9 @@ impl eframe::App for LauncherApp {
         }
         self.snow.update(self.dt, pointer);
 
+        #[cfg(windows)]
+        self.sync_mibucks_webview(ctx, frame);
+
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(Color32::TRANSPARENT))
             .show(ctx, |ui| {
@@ -4034,8 +4042,6 @@ impl eframe::App for LauncherApp {
         self.handle_screenshot(ctx);
         #[cfg(windows)]
         self.sync_profile_webview(ctx, frame);
-        #[cfg(windows)]
-        self.sync_mibucks_webview(ctx, frame);
 
         let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
         if minimized || self.hidden_to_tray {

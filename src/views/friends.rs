@@ -267,7 +267,9 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, rect: Rect) {
         false,
         false,
     );
-    let enter_pressed = edit.has_focus()
+    // A single-line TextEdit gives up focus on Enter (lost_focus), so check
+    // both lost_focus and the Enter key event (the documented egui pattern).
+    let enter_pressed = (edit.lost_focus() || edit.has_focus())
         && ui.input(|i| i.key_pressed(egui::Key::Enter));
     if enter_pressed {
         ui.memory_mut(|m| m.stop_text_input());
