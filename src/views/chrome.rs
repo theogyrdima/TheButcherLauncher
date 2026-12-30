@@ -154,7 +154,16 @@ pub fn sidebar(app: &mut LauncherApp, ui: &mut Ui, _full: Rect) {
             p.rect_filled(rect, cr(11.0), Color32::from_rgba_unmultiplied(0, 0, 0, (hover * 78.0).round() as u8));
         }
         let icon_color = mix(mix(MUTED, INK, hover * 0.6), active_ink, active);
-        icons::draw_icon(&p, page.icon(), Pos2::new(rect.left() + 24.0, rect.center().y), 17.0, icon_color);
+        if page == Page::Friends {
+            crate::views::friends::draw_chat_icon(
+                &p,
+                Pos2::new(rect.left() + 24.0, rect.center().y),
+                16.0,
+                icon_color,
+            );
+        } else {
+            icons::draw_icon(&p, page.icon(), Pos2::new(rect.left() + 24.0, rect.center().y), 17.0, icon_color);
+        }
         let text_color = mix(
             mix(Color32::from_rgb(174, 174, 181), WHITE, hover * 0.65),
             active_ink,
@@ -171,6 +180,34 @@ pub fn sidebar(app: &mut LauncherApp, ui: &mut Ui, _full: Rect) {
             f32::INFINITY,
             None,
         );
+        if page == Page::Friends {
+            let badge_count = app.friends.incoming_requests.len() as i64
+                + app.friends.incoming_play_invites.len() as i64;
+            if badge_count > 0 && app.is_signed_in() {
+                let label = if badge_count > 99 {
+                    "99+".to_owned()
+                } else {
+                    badge_count.to_string()
+                };
+                let w = (text_width(&p, &label, bold(10.5), 0.02) + 12.0).max(20.0);
+                let pill = Rect::from_center_size(
+                    Pos2::new(rect.right() - 16.0 - w * 0.5, rect.center().y),
+                    vec2(w, 19.0),
+                );
+                p.rect_filled(pill, cr(10.0), Color32::from_rgb(240, 100, 92));
+                paint_text(
+                    &p,
+                    pill.center() + vec2(0.0, -0.5),
+                    Align2::CENTER_CENTER,
+                    &label,
+                    bold(10.5),
+                    WHITE,
+                    0.02,
+                    f32::INFINITY,
+                    None,
+                );
+            }
+        }
         let clicked_pos = resp.interact_pointer_pos();
         if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
             app.navigate_to(page, &ctx, clicked_pos);

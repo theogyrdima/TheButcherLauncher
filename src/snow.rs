@@ -106,13 +106,7 @@ pub fn ledges_for(page: Page, tag_pill: Option<Rect>, hide_account_main_snow: bo
             // WebView2 child window, so launcher snow caps stay off this page.
         }
         Page::Friends => {
-            let add = crate::views::friends::add_card_rect_for(m);
-            out.push(Ledge {
-                x0: add.left(),
-                x1: add.right(),
-                y: add.top(),
-                radius: 16.0,
-            });
+            // Embedded TheButcherID chats page paints its own UI; keep snow off.
         }
         Page::Account => {
             // Mirrors the two cards in views/account.rs. The signed-in profile

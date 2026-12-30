@@ -52,6 +52,7 @@ mod imp {
     pub fn play_play_invite() {
         play_thread(PLAY_INVITE_WAV, true);
     }
+
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -75,6 +76,7 @@ pub fn play_friend_request() {
 pub fn play_play_invite() {
     imp::play_play_invite();
 }
+
 
 #[cfg(test)]
 mod tests {

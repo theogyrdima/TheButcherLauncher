@@ -180,7 +180,7 @@ impl Page {
             Page::Home => "Главная",
             Page::Settings => "Настройки",
             Page::MiBucks => "MiBucks",
-            Page::Friends => "Друзья",
+            Page::Friends => "Чаты",
             Page::Account => "Аккаунт",
             Page::Help => "Помощь",
         }
@@ -386,6 +386,24 @@ pub struct FriendsOutcome {
     pub result: Result<friends::FriendsState, String>,
 }
 
+pub struct ChatTicketOutcome {
+    pub profile: AccountProfile,
+    pub result: Result<String, String>,
+}
+
+#[derive(Default)]
+pub struct ChatEmbedState {
+    pub ticket: Option<String>,
+    pub error: Option<String>,
+    pub pending_ticket: bool,
+    pub failed: bool,
+    pub shown: bool,
+    pub ready: bool,
+    pub settle_frames: u8,
+    #[cfg(windows)]
+    pub webview: Option<crate::chat_webview::ChatWebView>,
+}
+
 pub struct PresenceOutcome {
     pub profile: AccountProfile,
     pub result: Result<(), String>,
@@ -524,6 +542,13 @@ pub struct LauncherApp {
     pub friends_seen_invites: HashSet<String>,
     pub friends_auto_join: Option<String>,
     pub friends_auto_join_at: Option<Instant>,
+    /// Embedded TheButcherID site chats section (WebView2).
+    pub chat_embed: ChatEmbedState,
+    pub chat_ticket_rx: Option<Receiver<ChatTicketOutcome>>,
+    /// Native "Играть вместе" friend picker drawn on top of the chats page.
+    pub play_picker_open: bool,
+    /// Join code already sent to a running game to put the squad in one lobby.
+    pub team_auto_join_code: Option<String>,
     pub presence_rx: Option<Receiver<PresenceOutcome>>,
     pub presence_last_sent: Instant,
     pub presence_last_key: String,
@@ -721,11 +746,20 @@ impl LauncherApp {
                     .map(|v| !v.is_empty() && v != "0")
                     .unwrap_or(false)
             });
-        let friends_initial = if friends_preview {
+        let mut friends_initial = if friends_preview {
             friends::preview_state()
         } else {
             friends::FriendsState::default()
         };
+        if std::env::var_os("THE_BUTCHER_TEAM_PREVIEW").is_some() {
+            let sample = friends::preview_state();
+            let mut team: Vec<friends::FriendProfile> = sample.friends.clone();
+            team.truncate(2);
+            if !team.is_empty() {
+                friends_initial.play_sessions = vec![team[0].clone()];
+                friends_initial.play_team = team;
+            }
+        }
         crate::platform::set_main_window(cc);
         let tray = if shot_mode {
             None
@@ -841,6 +875,13 @@ impl LauncherApp {
             friends_seen_invites: HashSet::new(),
             friends_auto_join: None,
             friends_auto_join_at: None,
+            chat_embed: ChatEmbedState {
+                pending_ticket: page == Page::Friends && !friends_preview,
+                ..ChatEmbedState::default()
+            },
+            chat_ticket_rx: None,
+            play_picker_open: std::env::var_os("THE_BUTCHER_PLAY_PICKER_PREVIEW").is_some(),
+            team_auto_join_code: None,
             presence_rx: None,
             presence_last_sent: Instant::now() - Duration::from_secs(30),
             presence_last_key: String::new(),
@@ -1094,6 +1135,15 @@ impl LauncherApp {
         }
         if page == Page::Friends {
             self.friends_poll_at = Instant::now() - Duration::from_secs(60);
+            if self.chat_embed.ticket.is_none()
+                && self.chat_embed.error.is_none()
+                && !self.chat_embed.failed
+                && self.chat_embed.webview.is_none()
+            {
+                self.chat_embed.pending_ticket = true;
+            }
+        } else {
+            self.play_picker_open = false;
         }
         if matches!(page, Page::Account | Page::MiBucks)
             && self.account.is_some()
@@ -1187,7 +1237,10 @@ impl LauncherApp {
             }
         };
 
-        let coop = self.pending_coop_launch.take();
+        let coop = self
+            .pending_coop_launch
+            .take()
+            .or_else(|| self.team_launch_intent());
         let mut args = args;
         if let Some(launch) = &coop {
             if launch.host {
@@ -1263,6 +1316,7 @@ impl LauncherApp {
             self.exit_rx = None;
             self.running = None;
             self.after_spawn = None;
+            self.team_auto_join_code = None;
             let was_minimized = self.minimized_for_game;
             self.minimized_for_game = false;
             self.last_exit = Some(info.clone());
@@ -2637,7 +2691,7 @@ $s.Save()
                     }
                     Page::Settings => "Настройки · настраивает запуск",
                     Page::MiBucks => "MiBucks · TheButcherID",
-                    Page::Friends => "Друзья · играет вместе",
+                    Page::Friends => "Чаты · TheButcherID",
                     Page::Help => "Помощь · изучает лаунчер",
                     Page::Account => "Аккаунт · профиль TheButcher",
                 };
@@ -2752,6 +2806,21 @@ $s.Save()
     fn pump_mibucks_webview(&mut self, ctx: &Context) {
         let events = self
             .mibucks_embed
+            .webview
+            .as_mut()
+            .map(|webview| webview.take_events())
+            .unwrap_or_default();
+        for event in events {
+            if let Some(key) = event.strip_prefix("key:") {
+                self.handle_webview_key(key, ctx);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    fn pump_chat_webview(&mut self, ctx: &Context) {
+        let events = self
+            .chat_embed
             .webview
             .as_mut()
             .map(|webview| webview.take_events())
@@ -2980,6 +3049,10 @@ $s.Save()
         self.friends_seen_invites.clear();
         self.friends_auto_join = None;
         self.friends_auto_join_at = None;
+        self.chat_embed = ChatEmbedState::default();
+        self.chat_ticket_rx = None;
+        self.play_picker_open = false;
+        self.team_auto_join_code = None;
         self.presence_rx = None;
         self.presence_last_sent = Instant::now() - Duration::from_secs(30);
         self.presence_last_key.clear();
@@ -3160,6 +3233,257 @@ $s.Save()
         self.start_coop_join(&code, ctx);
     }
 
+    pub fn open_play_picker(&mut self, ctx: &Context) {
+        self.play_picker_open = true;
+        self.friends_poll_at = Instant::now() - Duration::from_secs(60);
+        ctx.request_repaint();
+    }
+
+    pub fn close_play_picker(&mut self, ctx: &Context) {
+        self.play_picker_open = false;
+        ctx.request_repaint();
+    }
+
+    pub fn friends_leave_team(&mut self, ctx: &Context) {
+        if self.friends_busy || !self.is_signed_in() {
+            return;
+        }
+        self.team_auto_join_code = None;
+        self.start_friends_task(friends::FriendsTask::PlayLeave, true, ctx);
+    }
+
+    pub fn refresh_chat_embed(&mut self, ctx: &Context) {
+        #[cfg(windows)]
+        if let Some(webview) = self.chat_embed.webview.as_ref() {
+            webview.reload();
+            self.toast(ToastKind::Info, "Обновляю чаты TheButcherID".to_owned());
+            ctx.request_repaint();
+            return;
+        }
+        self.retry_chat_embed(ctx);
+    }
+
+    pub fn retry_chat_embed(&mut self, ctx: &Context) {
+        if !self.is_signed_in() || self.account_preview || self.screenshot.is_some() {
+            return;
+        }
+        self.chat_embed = ChatEmbedState::default();
+        self.chat_embed.pending_ticket = true;
+        ctx.request_repaint();
+    }
+
+    fn start_chat_ticket_fetch(&mut self, ctx: &Context) {
+        if self.chat_ticket_rx.is_some()
+            || !self.is_signed_in()
+            || self.account_preview
+            || self.screenshot.is_some()
+        {
+            return;
+        }
+        let Some(profile) = self.account.clone() else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        self.chat_ticket_rx = Some(rx);
+        let ctx_bg = ctx.clone();
+        std::thread::spawn(move || {
+            let mut profile = profile;
+            let result = cloud::create_chat_embed_ticket(&mut profile);
+            let _ = tx.send(ChatTicketOutcome { profile, result });
+            ctx_bg.request_repaint();
+        });
+    }
+
+    #[cfg(windows)]
+    fn poll_chat_ticket(&mut self, ctx: &Context) {
+        let Some(rx) = &self.chat_ticket_rx else {
+            return;
+        };
+        let outcome = match rx.try_recv() {
+            Ok(value) => Some(Some(value)),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(None),
+        };
+        let Some(outcome) = outcome else {
+            return;
+        };
+        self.chat_ticket_rx = None;
+        let Some(outcome) = outcome else {
+            self.chat_embed.error = Some("Связь с TheButcherID прервана.".to_owned());
+            return;
+        };
+        let same_account = self
+            .account
+            .as_ref()
+            .map(|p| p.id == outcome.profile.id)
+            .unwrap_or(false);
+        if same_account {
+            self.apply_account_profile(outcome.profile);
+            match outcome.result {
+                Ok(ticket) => {
+                    self.chat_embed.ticket = Some(ticket);
+                    self.chat_embed.error = None;
+                }
+                Err(err) => {
+                    self.chat_embed.error = Some(err);
+                }
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    #[cfg(windows)]
+    fn sync_chat_webview(&mut self, ctx: &Context, frame: &eframe::Frame) {
+        let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let signed_in = self.account.is_some() && self.sign_in.is_none();
+        let on_page = self.page == Page::Friends;
+        let screenshot = self.screenshot.is_some();
+        let disabled = crate::chat_webview::disabled_by_env();
+
+        self.poll_chat_ticket(ctx);
+
+        if !signed_in {
+            self.chat_embed = ChatEmbedState::default();
+            return;
+        }
+
+        if self.chat_embed.pending_ticket
+            && on_page
+            && !minimized
+            && !screenshot
+            && !disabled
+            && self.chat_embed.ticket.is_none()
+            && self.chat_embed.error.is_none()
+            && self.chat_embed.webview.is_none()
+        {
+            self.chat_embed.pending_ticket = false;
+            self.start_chat_ticket_fetch(ctx);
+        }
+
+        if on_page
+            && !minimized
+            && !screenshot
+            && !disabled
+            && self.chat_embed.webview.is_none()
+            && !self.chat_embed.failed
+        {
+            if let Some(ticket) = self.chat_embed.ticket.take() {
+                let url = crate::chat_webview::embed_url(&ticket);
+                match crate::chat_webview::ChatWebView::create(frame, ctx, &url) {
+                    Some(webview) => {
+                        self.chat_embed.webview = Some(webview);
+                        self.chat_embed.error = None;
+                    }
+                    None => {
+                        self.chat_embed.failed = true;
+                        self.chat_embed.error = None;
+                    }
+                }
+            }
+        }
+
+        let can_show = signed_in
+            && on_page
+            && self.page_anim >= 1.0
+            && !minimized
+            && !self.hidden_to_tray
+            && !self.game_menu_open
+            && !self.play_picker_open
+            && !screenshot
+            && !disabled;
+        if can_show {
+            self.chat_embed.settle_frames = self.chat_embed.settle_frames.saturating_add(1).min(2);
+        } else {
+            self.chat_embed.settle_frames = 0;
+        }
+        let visible_rect = if can_show && self.chat_embed.settle_frames >= 2 {
+            self.chat_embed
+                .webview
+                .as_ref()
+                .filter(|webview| webview.is_ready())
+                .map(|_| views::friends::content_rect_for(main_area()))
+        } else {
+            None
+        };
+        if let Some(webview) = self.chat_embed.webview.as_mut() {
+            webview.sync(ctx, visible_rect);
+            self.chat_embed.ready = webview.is_ready();
+            self.chat_embed.shown = webview.is_shown();
+        } else {
+            self.chat_embed.ready = false;
+            self.chat_embed.shown = false;
+        }
+    }
+
+    fn team_launch_intent(&self) -> Option<CoopLaunch> {
+        if !self.is_signed_in() || self.account_preview || self.screenshot.is_some() {
+            return None;
+        }
+        let team = self.friends.team_members();
+        if team.is_empty() {
+            return None;
+        }
+        if let Some(host) = team.iter().find(|f| f.is_hosting_relay()) {
+            return Some(CoopLaunch {
+                host: false,
+                code: host.join_code.trim().to_owned(),
+            });
+        }
+        Some(CoopLaunch {
+            host: true,
+            code: String::new(),
+        })
+    }
+
+    fn try_team_auto_join(&mut self, ctx: &Context) {
+        if !self.is_signed_in() || self.account_preview || self.screenshot.is_some() {
+            self.team_auto_join_code = None;
+            return;
+        }
+        if self.running.is_none() {
+            self.team_auto_join_code = None;
+            return;
+        }
+        let host = self
+            .friends
+            .team_members()
+            .iter()
+            .find(|f| f.is_hosting_relay())
+            .cloned();
+        let Some(host) = host else {
+            self.team_auto_join_code = None;
+            return;
+        };
+        let code = host.join_code.trim().to_owned();
+        if code.len() < 4 {
+            return;
+        }
+        if self.coop.as_ref().map(|c| c.hosting_relay()).unwrap_or(false) {
+            return;
+        }
+        if self
+            .coop
+            .as_ref()
+            .map(|c| c.state == "joined")
+            .unwrap_or(false)
+        {
+            return;
+        }
+        if self.team_auto_join_code.as_deref() == Some(code.as_str()) {
+            return;
+        }
+        if friends::write_coop_command("join", &code).is_ok() {
+            self.team_auto_join_code = Some(code);
+            self.presence_last_sent = Instant::now() - Duration::from_secs(30);
+            let name = self.friend_name_for(&host.id);
+            self.toast(
+                ToastKind::Info,
+                format!("Подключаемся к лобби команды {name}…"),
+            );
+            ctx.request_repaint();
+        }
+    }
+
     fn friend_name_for(&self, id: &str) -> String {
         self.friends
             .friend(id)
@@ -3238,6 +3562,9 @@ $s.Save()
             friends::FriendsTask::PlayEnd(id) => {
                 let name = self.friend_name_for(id);
                 self.toast(ToastKind::Info, format!("Совместная игра с {name} завершена"));
+            }
+            friends::FriendsTask::PlayLeave => {
+                self.toast(ToastKind::Info, "Вы покинули команду".to_owned());
             }
         }
     }
@@ -3403,6 +3730,7 @@ $s.Save()
             }
         }
         self.try_auto_join(ctx);
+        self.try_team_auto_join(ctx);
     }
 
     fn try_auto_join(&mut self, ctx: &Context) {
@@ -3683,6 +4011,14 @@ $s.Save()
             ctx.request_repaint();
             return;
         }
+        // The Play Together picker is modal over the chats page.
+        if self.play_picker_open {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.play_picker_open = false;
+                ctx.request_repaint();
+            }
+            return;
+        }
         // The game menu popup is modal: Esc closes it, clicks are handled by the menu.
         if self.game_menu_open {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -3883,6 +4219,8 @@ impl eframe::App for LauncherApp {
         self.pump_profile_webview(ctx);
         #[cfg(windows)]
         self.pump_mibucks_webview(ctx);
+        #[cfg(windows)]
+        self.pump_chat_webview(ctx);
         if matches!(self.page, Page::MiBucks | Page::Friends) && !self.is_signed_in() {
             self.navigate_to(Page::Account, ctx, None);
         }
@@ -3913,7 +4251,7 @@ impl eframe::App for LauncherApp {
         let snow_on = fx::snow_active_now();
         let pointer = ctx.input(|i| i.pointer.latest_pos());
         let signed_in_account = self.account.is_some() && self.sign_in.is_none();
-        if snow_on {
+        if snow_on && self.page != Page::Friends {
             self.snow.sync(&snow::ledges_for(
                 self.page,
                 self.tag_pill_rect,
@@ -3926,6 +4264,8 @@ impl eframe::App for LauncherApp {
 
         #[cfg(windows)]
         self.sync_mibucks_webview(ctx, frame);
+        #[cfg(windows)]
+        self.sync_chat_webview(ctx, frame);
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(Color32::TRANSPARENT))

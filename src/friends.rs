@@ -50,6 +50,8 @@ pub struct FriendProfile {
     pub lobby_count: i64,
     #[serde(default)]
     pub last_seen_at: Option<String>,
+    #[serde(default)]
+    pub telegram_username: String,
     /// Only returned by `/api/client/friends/search`.
     #[serde(default)]
     pub relation: String,
@@ -185,6 +187,9 @@ pub struct FriendsState {
     pub outgoing_play_invites: Vec<FriendProfile>,
     #[serde(default)]
     pub play_sessions: Vec<FriendProfile>,
+    /// Whole connected co-op squad (all members, not only direct play pairs).
+    #[serde(default)]
+    pub play_team: Vec<FriendProfile>,
     #[serde(default)]
     pub online_count: i64,
 }
@@ -207,6 +212,27 @@ impl FriendsState {
     }
     pub fn play_session(&self, id: &str) -> bool {
         self.play_sessions.iter().any(|f| f.id == id)
+    }
+    /// Current co-op squad. The server returns the whole connected team in
+    /// `playTeam`; older workers only return direct `playSessions`.
+    pub fn team_members(&self) -> &[FriendProfile] {
+        if !self.play_team.is_empty() {
+            &self.play_team
+        } else {
+            &self.play_sessions
+        }
+    }
+    pub fn is_in_team(&self, id: &str) -> bool {
+        self.team_members().iter().any(|f| f.id == id)
+    }
+    pub fn find_any(&self, id: &str) -> Option<&FriendProfile> {
+        self.friends
+            .iter()
+            .find(|f| f.id == id)
+            .or_else(|| self.play_team.iter().find(|f| f.id == id))
+            .or_else(|| self.play_sessions.iter().find(|f| f.id == id))
+            .or_else(|| self.incoming_play_invites.iter().find(|f| f.id == id))
+            .or_else(|| self.outgoing_play_invites.iter().find(|f| f.id == id))
     }
 }
 
@@ -390,6 +416,10 @@ pub fn play_end(profile: &mut AccountProfile, friend_id: &str) -> Result<Friends
     )
 }
 
+pub fn play_leave(profile: &mut AccountProfile) -> Result<FriendsState, String> {
+    post_friend(profile, "/api/client/friends/play/leave", json!({}))
+}
+
 pub fn update_presence(
     profile: &mut AccountProfile,
     state: &str,
@@ -421,6 +451,7 @@ pub enum FriendsTask {
     PlayRespond(String, bool),
     PlayCancel(String),
     PlayEnd(String),
+    PlayLeave,
 }
 
 pub fn run_task(
@@ -437,6 +468,7 @@ pub fn run_task(
         FriendsTask::PlayRespond(id, accept) => play_respond(profile, id, *accept),
         FriendsTask::PlayCancel(id) => play_cancel(profile, id),
         FriendsTask::PlayEnd(id) => play_end(profile, id),
+        FriendsTask::PlayLeave => play_leave(profile),
     }
 }
 
@@ -484,6 +516,7 @@ pub fn preview_state() -> FriendsState {
         incoming_play_invites: vec![],
         outgoing_play_invites: vec![],
         play_sessions: vec![],
+        play_team: vec![],
         online_count: 2,
     }
 }
@@ -547,6 +580,25 @@ mod tests {
         assert_eq!(friend.status_title(), "В сети");
         assert_eq!(friend.status_detail(), "На сайте TheButcherID");
         assert!(!friend.status_detail().contains("TheButcherLauncher"));
+    }
+
+    #[test]
+    fn parses_play_team() {
+        let raw = r#"{
+            "friends": [], "incomingRequests": [], "outgoingRequests": [],
+            "incomingPlayInvites": [], "outgoingPlayInvites": [],
+            "playSessions": [{ "id": "tb_2", "username": "ivan" }],
+            "playTeam": [
+                { "id": "tb_2", "username": "ivan", "presenceOnline": true, "presenceState": "hosting", "joinCode": "ABC123" },
+                { "id": "tb_3", "username": "mary" }
+            ],
+            "onlineCount": 0
+        }"#;
+        let state: FriendsState = serde_json::from_str(raw).unwrap();
+        assert_eq!(state.team_members().len(), 2);
+        assert!(state.is_in_team("tb_3"));
+        assert!(state.find_any("tb_3").is_some());
+        assert!(state.find_any("tb_2").unwrap().is_hosting_relay());
     }
 
     #[test]

@@ -6,6 +6,7 @@ mod app;
 mod audio;
 mod cloud;
 mod firebase;
+mod chat_webview;
 mod discord;
 mod friends;
 mod fx;

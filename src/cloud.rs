@@ -367,6 +367,26 @@ pub fn create_embed_ticket(profile: &mut AccountProfile) -> Result<String, Strin
         .ok_or_else(|| "TheButcherID не выдал код доступа к разделу.".to_owned())
 }
 
+/// Creates a one-time ticket for the embedded TheButcherID Chats section.
+pub fn create_chat_embed_ticket(profile: &mut AccountProfile) -> Result<String, String> {
+    let (status, value) = api_request(
+        profile,
+        "POST",
+        "/api/client/embed-ticket",
+        Some(&json!({ "target": "chats" })),
+    )?;
+    if status != 200 {
+        return Err(api_error_text(&value, status));
+    }
+    value
+        .get("ticket")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|ticket| !ticket.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "TheButcherID не выдал код доступа к чатам.".to_owned())
+}
+
 fn api_request(
     profile: &mut AccountProfile,
     method: &str,
