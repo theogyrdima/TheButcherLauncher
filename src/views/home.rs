@@ -403,7 +403,7 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
 // Home squad / co-op group panel
 // ---------------------------------------------------------------------------
 
-pub const SQUAD_SOLO_W: f32 = 316.0;
+pub const SQUAD_SOLO_W: f32 = 336.0;
 pub const SQUAD_SOLO_H: f32 = 72.0;
 pub const SQUAD_TEAM_W: f32 = 444.0;
 pub const SQUAD_TEAM_H: f32 = 172.0;
@@ -560,8 +560,8 @@ fn draw_squad_panel(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, hero:
             None,
         );
         let btn = Rect::from_min_size(
-            Pos2::new(panel.right() - 16.0 - 140.0, panel.center().y - 17.0),
-            vec2(140.0, 34.0),
+            Pos2::new(panel.right() - 16.0 - 136.0, panel.center().y - 17.0),
+            vec2(136.0, 34.0),
         );
         if squad_button(
             ui,

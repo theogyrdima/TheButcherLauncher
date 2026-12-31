@@ -81,7 +81,7 @@ pub fn paint_sidebar_glass_panel(
 ) {
     use egui::epaint::{Mesh, Vertex};
     let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
-    p.rect_filled(rect, cr(radius), Color32::from_rgb(65, 53, 59));
+    p.rect_filled(rect, cr(radius), Color32::from_rgb(60, 41, 45));
 
     let mut pts: Vec<Pos2> = Vec::new();
     let steps = 10usize;
@@ -100,9 +100,11 @@ pub fn paint_sidebar_glass_panel(
         }
     }
 
-    // Sample the opaque interior of sidebar_glass.png (away from its alpha corners).
+    // Use the same lower-part glass tint as the sidebar at the panel's height,
+    // so the colour matches the neighbouring sidebar instead of showing a
+    // stretched full-height gradient. No border and no shadow.
     let (u0, u1) = (0.12_f32, 0.88_f32);
-    let (v0, v1) = (0.04_f32, 0.96_f32);
+    let (v0, v1) = (0.70_f32, 0.94_f32);
     let uv_at = |pos: Pos2| {
         let tx = ((pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
         let ty = ((pos.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
@@ -128,12 +130,6 @@ pub fn paint_sidebar_glass_panel(
         mesh.indices.extend_from_slice(&[0, i1, i2]);
     }
     p.add(egui::Shape::mesh(mesh));
-    p.rect_stroke(
-        rect,
-        cr(radius),
-        egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 24)),
-        egui::StrokeKind::Inside,
-    );
 }
 
 // ---------------------------------------------------------------------------
