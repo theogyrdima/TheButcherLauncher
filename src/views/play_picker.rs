@@ -8,7 +8,7 @@ use crate::views::home::squad_panel_rect;
 use eframe::egui::{Align2, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, vec2};
 
 const ROW_H: f32 = 42.0;
-const PANEL_W: f32 = 424.0;
+const PANEL_W: f32 = 444.0;
 const MAX_VIEW_H: f32 = 344.0;
 const PAD: f32 = 10.0;
 
@@ -173,23 +173,18 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, full: Rect) {
         Color32::from_rgba_unmultiplied(8, 6, 11, 104),
     );
 
-    // Soft shadow + matte glass, same texture as the game options menu.
+    // Soft shadow + translucent matte glass, matching the Home squad panel.
+    let radius = 20.0;
     p.rect_filled(
         Rect::from_min_size(panel.min + vec2(0.0, 12.0), panel.size()),
-        cr(20.0),
-        Color32::from_rgba_unmultiplied(0, 0, 0, 78),
+        cr(radius),
+        Color32::from_rgba_unmultiplied(0, 0, 0, 66),
     );
-    p.rect_filled(panel, cr(18.0), Color32::from_rgba_unmultiplied(18, 16, 22, 224));
-    p.image(
-        app.menu_glass_tex.id(),
-        panel,
-        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-        Color32::WHITE,
-    );
+    p.rect_filled(panel, cr(radius), Color32::from_rgba_unmultiplied(18, 16, 23, 150));
     p.rect_stroke(
         panel,
-        cr(18.0),
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+        cr(radius),
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 34)),
         StrokeKind::Inside,
     );
 

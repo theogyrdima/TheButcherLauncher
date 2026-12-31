@@ -58,6 +58,18 @@ pub struct FriendProfile {
 }
 
 impl FriendProfile {
+    /// Photo URL from TheButcherID, with relative paths anchored to the site.
+    pub fn resolved_avatar_url(&self) -> String {
+        let raw = self.avatar_url.trim();
+        if raw.is_empty() {
+            String::new()
+        } else if raw.starts_with('/') {
+            format!("{}{}", crate::account::thebutcherid_base_url(), raw)
+        } else {
+            raw.to_owned()
+        }
+    }
+
     pub fn handle(&self) -> String {
         if self.username.trim().is_empty() {
             String::new()

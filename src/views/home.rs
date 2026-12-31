@@ -403,10 +403,10 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
 // Home squad / co-op group panel
 // ---------------------------------------------------------------------------
 
-pub const SQUAD_SOLO_W: f32 = 312.0;
-pub const SQUAD_SOLO_H: f32 = 68.0;
-pub const SQUAD_TEAM_W: f32 = 404.0;
-pub const SQUAD_TEAM_H: f32 = 132.0;
+pub const SQUAD_SOLO_W: f32 = 316.0;
+pub const SQUAD_SOLO_H: f32 = 72.0;
+pub const SQUAD_TEAM_W: f32 = 444.0;
+pub const SQUAD_TEAM_H: f32 = 172.0;
 
 /// Home squad panel rectangle for the current team size (compact when solo).
 pub fn squad_panel_rect(hero: Rect, count: usize) -> Rect {
@@ -502,49 +502,56 @@ fn draw_squad_panel(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, hero:
         .as_ref()
         .map(|a| a.avatar_gradient_index() as i64)
         .unwrap_or(0);
+    let my_avatar_url = app
+        .account
+        .as_ref()
+        .map(|a| a.resolved_avatar_url())
+        .unwrap_or_default();
+    let my_avatar = app.avatar_texture(&my_avatar_url);
+    let team_avatars: Vec<Option<(egui::TextureHandle, f32)>> = team
+        .iter()
+        .map(|member| app.avatar_texture(&member.resolved_avatar_url()))
+        .collect();
     let host = team.iter().find(|f| f.is_hosting_relay()).cloned();
     let our_hosting = app.coop.as_ref().map(|c| c.hosting_relay()).unwrap_or(false);
     let joined = app.coop.as_ref().map(|c| c.state == "joined").unwrap_or(false);
 
-    // Soft shadow + matte glass matching the game options menu.
+    // Soft shadow + translucent matte glass so the Home artwork shows through.
+    let radius = 20.0;
     p.rect_filled(
         Rect::from_min_size(panel.min + vec2(0.0, 10.0), panel.size()),
-        cr(20.0),
-        Color32::from_rgba_unmultiplied(0, 0, 0, 82),
+        cr(radius),
+        Color32::from_rgba_unmultiplied(0, 0, 0, 66),
     );
-    p.rect_filled(panel, cr(18.0), Color32::from_rgba_unmultiplied(17, 15, 21, 222));
-    p.image(
-        app.menu_glass_tex.id(),
-        panel,
-        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-        Color32::WHITE,
-    );
+    p.rect_filled(panel, cr(radius), Color32::from_rgba_unmultiplied(18, 16, 23, 150));
     p.rect_stroke(
         panel,
-        cr(18.0),
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 24)),
+        cr(radius),
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 34)),
         StrokeKind::Inside,
     );
 
     let mut invite_clicked = false;
     let mut leave_clicked = false;
     let mut join_clicked = false;
+    let dot_bg = Color32::from_rgb(22, 20, 27);
 
     if team.is_empty() {
         // ---- Compact solo state: one row, small window -----------------
-        let av_center = Pos2::new(panel.left() + 14.0 + 18.0, panel.center().y);
+        let av_center = Pos2::new(panel.left() + 18.0 + 20.0, panel.center().y);
         draw_avatar_for(
             p,
             av_center,
-            18.0,
+            20.0,
             &my_name,
             my_gradient,
+            my_avatar.as_ref().map(|(texture, aspect)| (texture, *aspect)),
             Some(true),
-            Color32::from_rgb(17, 15, 22),
+            dot_bg,
         );
         paint_text(
             p,
-            Pos2::new(av_center.x + 27.0, panel.top() + 25.0),
+            Pos2::new(av_center.x + 30.0, panel.top() + 26.0),
             Align2::LEFT_CENTER,
             "Команда",
             semibold(13.4),
@@ -555,7 +562,7 @@ fn draw_squad_panel(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, hero:
         );
         paint_text(
             p,
-            Pos2::new(av_center.x + 27.0, panel.top() + 43.0),
+            Pos2::new(av_center.x + 30.0, panel.top() + 46.0),
             Align2::LEFT_CENTER,
             "1 человек · только вы",
             text(10.2),
@@ -565,8 +572,8 @@ fn draw_squad_panel(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, hero:
             None,
         );
         let btn = Rect::from_min_size(
-            Pos2::new(panel.right() - 12.0 - 136.0, panel.center().y - 16.0),
-            vec2(136.0, 32.0),
+            Pos2::new(panel.right() - 16.0 - 140.0, panel.center().y - 17.0),
+            vec2(140.0, 34.0),
         );
         if squad_button(
             ui,
@@ -584,19 +591,19 @@ fn draw_squad_panel(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, hero:
         // ---- Team state: avatars + compact actions ----------------------
         paint_text(
             p,
-            Pos2::new(panel.left() + 16.0, panel.top() + 21.0),
+            Pos2::new(panel.left() + 18.0, panel.top() + 25.0),
             Align2::LEFT_CENTER,
             "Команда",
-            semibold(13.4),
+            semibold(13.6),
             INK,
             -0.1,
             f32::INFINITY,
             None,
         );
-        let title_w = text_width(p, "Команда", semibold(13.4), -0.1);
+        let title_w = text_width(p, "Команда", semibold(13.6), -0.1);
         paint_text(
             p,
-            Pos2::new(panel.left() + 16.0 + title_w + 7.0, panel.top() + 21.5),
+            Pos2::new(panel.left() + 18.0 + title_w + 7.0, panel.top() + 25.5),
             Align2::LEFT_CENTER,
             &count.to_string(),
             medium(10.8),
@@ -614,10 +621,10 @@ fn draw_squad_panel(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, hero:
         };
         paint_text(
             p,
-            Pos2::new(panel.right() - 16.0, panel.top() + 21.0),
+            Pos2::new(panel.right() - 18.0, panel.top() + 25.0),
             Align2::RIGHT_CENTER,
             &status,
-            medium(10.4),
+            medium(10.6),
             if our_hosting || host.is_some() || joined {
                 Color32::from_rgb(159, 240, 183)
             } else {
@@ -628,79 +635,89 @@ fn draw_squad_panel(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, hero:
             None,
         );
 
-        // Avatars row (self + team members).
+        // Avatars row (self + team members), centered with room to breathe.
         let members_total = count;
         let shown = members_total.min(6);
-        let avail_w = panel.width() - 32.0;
-        let cell_w = (avail_w / shown as f32).min(64.0);
-        let start_x = panel.left() + 16.0;
-        let av_y = panel.top() + 55.0;
-        // Self.
+        let avail_w = panel.width() - 36.0;
+        let cell_w = (avail_w / shown as f32).min(106.0);
+        let row_w = cell_w * shown as f32;
+        let start_x = panel.left() + (panel.width() - row_w) * 0.5;
+        let av_y = panel.top() + 68.0;
+        let av_r = 20.0;
+        let self_cx = start_x + cell_w * 0.5;
         draw_avatar_for(
             p,
-            Pos2::new(start_x + cell_w * 0.5, av_y),
-            16.0,
+            Pos2::new(self_cx, av_y),
+            av_r,
             &my_name,
             my_gradient,
+            my_avatar.as_ref().map(|(texture, aspect)| (texture, *aspect)),
             Some(true),
-            Color32::from_rgb(17, 15, 22),
+            dot_bg,
         );
         paint_text(
             p,
-            Pos2::new(start_x + cell_w * 0.5, panel.top() + 79.0),
+            Pos2::new(self_cx, panel.top() + 101.0),
             Align2::CENTER_CENTER,
             "Вы",
-            medium(9.8),
+            medium(10.2),
             INK_SOFT,
             0.01,
-            cell_w - 4.0,
+            cell_w - 8.0,
             None,
         );
         for (idx, member) in team.iter().take(shown - 1).enumerate() {
             let cx = start_x + cell_w * (idx as f32 + 1.5);
             let online = member.online || member.presence_online;
+            let photo = team_avatars
+                .get(idx)
+                .and_then(|entry| entry.as_ref())
+                .map(|(texture, aspect)| (texture, *aspect));
             draw_avatar_for(
                 p,
                 Pos2::new(cx, av_y),
-                16.0,
+                av_r,
                 &member.display_name(),
                 member.avatar_gradient,
+                photo,
                 Some(online),
-                Color32::from_rgb(17, 15, 22),
+                dot_bg,
             );
             if member.is_hosting_relay() {
                 p.circle_stroke(
                     Pos2::new(cx, av_y),
-                    18.5,
-                    Stroke::new(1.5_f32, Color32::from_rgb(48, 209, 88)),
+                    av_r + 2.5,
+                    Stroke::new(1.6_f32, Color32::from_rgb(48, 209, 88)),
                 );
             }
             paint_text(
                 p,
-                Pos2::new(cx, panel.top() + 79.0),
+                Pos2::new(cx, panel.top() + 101.0),
                 Align2::CENTER_CENTER,
-                &ellipsize_chars(&member.display_name(), 10),
-                medium(9.8),
+                &ellipsize_chars(&member.display_name(), 14),
+                medium(10.2),
                 if online { INK_SOFT } else { MUTED },
                 0.01,
-                cell_w - 4.0,
+                cell_w - 8.0,
                 None,
             );
         }
 
-        // Footer buttons aligned right.
-        let footer_y = panel.bottom() - 12.0 - 30.0;
-        let mut right_x = panel.right() - 14.0;
-        let leave_rect = Rect::from_min_size(Pos2::new(right_x - 78.0, footer_y), vec2(78.0, 30.0));
+        // Footer buttons aligned right with generous padding.
+        let btn_h = 34.0;
+        let footer_y = panel.bottom() - 16.0 - btn_h;
+        let gap = 8.0;
+        let mut right_x = panel.right() - 18.0;
+        let leave_rect = Rect::from_min_size(Pos2::new(right_x - 80.0, footer_y), vec2(80.0, btn_h));
         if squad_button(ui, p, leave_rect, "Покинуть", None, false, true, "team_leave") {
             leave_clicked = true;
         }
-        right_x -= 78.0 + 6.0;
+        right_x -= 80.0 + gap;
         if let Some(host) = &host {
             if !our_hosting && !joined {
                 let join_rect = Rect::from_min_size(
-                    Pos2::new(right_x - 128.0, footer_y),
-                    vec2(128.0, 30.0),
+                    Pos2::new(right_x - 132.0, footer_y),
+                    vec2(132.0, btn_h),
                 );
                 if squad_button(
                     ui,
@@ -714,10 +731,10 @@ fn draw_squad_panel(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, hero:
                 ) {
                     join_clicked = true;
                 }
-                right_x -= 128.0 + 6.0;
+                right_x -= 132.0 + gap;
             }
         }
-        let play_rect = Rect::from_min_size(Pos2::new(right_x - 132.0, footer_y), vec2(132.0, 30.0));
+        let play_rect = Rect::from_min_size(Pos2::new(right_x - 138.0, footer_y), vec2(138.0, btn_h));
         if squad_button(
             ui,
             p,

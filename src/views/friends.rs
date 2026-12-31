@@ -219,29 +219,86 @@ fn initials_of(name: &str) -> String {
     if out.is_empty() { "?".to_owned() } else { out }
 }
 
+/// Draws a square-cropped TheButcherID avatar photo clipped to a circle.
+fn paint_avatar_photo(
+    p: &egui::Painter,
+    texture: &egui::TextureHandle,
+    aspect: f32,
+    center: Pos2,
+    radius: f32,
+) {
+    let aspect = if aspect.is_finite() && aspect > 0.01 { aspect } else { 1.0 };
+    let (u0, u1, v0, v1) = if aspect >= 1.0 {
+        let half = 0.5 / aspect;
+        (0.5 - half, 0.5 + half, 0.0, 1.0)
+    } else {
+        let half = 0.5 * aspect;
+        (0.0, 1.0, 0.5 - half, 0.5 + half)
+    };
+    let uc = (u0 + u1) * 0.5;
+    let vc = (v0 + v1) * 0.5;
+    let segments = 40usize;
+    let mut mesh = egui::Mesh::with_texture(texture.id());
+    mesh.vertices.reserve(segments + 1);
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: center,
+        uv: Pos2::new(uc, vc),
+        color: Color32::WHITE,
+    });
+    for i in 0..segments {
+        let a = (i as f32 / segments as f32) * std::f32::consts::TAU;
+        let (sa, ca) = a.sin_cos();
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: center + vec2(ca, sa) * radius,
+            uv: Pos2::new(
+                uc + ca * (u1 - u0) * 0.5,
+                vc + sa * (v1 - v0) * 0.5,
+            ),
+            color: Color32::WHITE,
+        });
+    }
+    for i in 0..segments {
+        let i1 = 1 + i as u32;
+        let i2 = 1 + ((i + 1) % segments) as u32;
+        mesh.indices.extend_from_slice(&[0, i1, i2]);
+    }
+    p.add(egui::Shape::mesh(mesh));
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn draw_avatar_for(
     p: &egui::Painter,
     center: Pos2,
     radius: f32,
     name: &str,
     gradient: i64,
+    photo: Option<(&egui::TextureHandle, f32)>,
     presence: Option<bool>,
     bg: Color32,
 ) {
     p.circle_filled(center, radius + 1.2, card_stroke());
-    let (a, b) = avatar_colors(gradient);
     let inner = radius - 0.6;
-    p.circle_filled(center, inner, b);
-    p.circle_filled(center + vec2(-inner * 0.30, -inner * 0.32), inner * 0.84, a);
-    p.circle_filled(center + vec2(inner * 0.24, inner * 0.28), inner * 0.84, b.gamma_multiply(0.92));
-    p.circle_filled(center, inner * 0.72, Color32::from_rgba_unmultiplied(12, 12, 15, 82));
-    let initials = initials_of(name);
-    let g = layout(p, &initials, bold((radius * 0.72).max(11.0)), WHITE, 0.15, f32::INFINITY, None);
-    p.galley(
-        Pos2::new(center.x - g.size().x * 0.5, center.y - g.size().y * 0.5 - 0.5),
-        g,
-        WHITE,
-    );
+    if let Some((texture, aspect)) = photo {
+        paint_avatar_photo(p, texture, aspect, center, inner);
+        p.circle_stroke(
+            center,
+            inner,
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 36)),
+        );
+    } else {
+        let (a, b) = avatar_colors(gradient);
+        p.circle_filled(center, inner, b);
+        p.circle_filled(center + vec2(-inner * 0.30, -inner * 0.32), inner * 0.84, a);
+        p.circle_filled(center + vec2(inner * 0.24, inner * 0.28), inner * 0.84, b.gamma_multiply(0.92));
+        p.circle_filled(center, inner * 0.72, Color32::from_rgba_unmultiplied(12, 12, 15, 82));
+        let initials = initials_of(name);
+        let g = layout(p, &initials, bold((radius * 0.72).max(11.0)), WHITE, 0.15, f32::INFINITY, None);
+        p.galley(
+            Pos2::new(center.x - g.size().x * 0.5, center.y - g.size().y * 0.5 - 0.5),
+            g,
+            WHITE,
+        );
+    }
     if let Some(online) = presence {
         let dot = center + vec2(radius * 0.72, radius * 0.72);
         let dot_r = (radius * 0.25).clamp(4.0, 7.0);
@@ -261,6 +318,7 @@ fn draw_avatar(p: &egui::Painter, center: Pos2, radius: f32, friend: &FriendProf
         radius,
         &friend.display_name(),
         friend.avatar_gradient,
+        None,
         Some(friend.online || friend.presence_online),
         bg,
     );

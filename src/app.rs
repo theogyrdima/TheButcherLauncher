@@ -15,7 +15,7 @@ use crate::theme::*;
 use crate::views;
 use crate::wallet;
 use eframe::egui::{self, Color32, Context, Pos2, Rect, Sense, Vec2, ViewportCommand, vec2};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -436,6 +436,18 @@ pub struct CoopLaunch {
     pub code: String,
 }
 
+/// Cached TheButcherID avatar texture decoded from a remote photo.
+pub struct AvatarTexture {
+    pub texture: egui::TextureHandle,
+    pub aspect: f32,
+}
+
+struct AvatarImage {
+    width: usize,
+    height: usize,
+    rgba: Vec<u8>,
+}
+
 pub struct LauncherApp {
     // Navigation
     pub page: Page,
@@ -502,6 +514,13 @@ pub struct LauncherApp {
     pub window_tex: egui::TextureHandle,
     pub sidebar_glass_tex: egui::TextureHandle,
     pub menu_glass_tex: egui::TextureHandle,
+
+    // TheButcherID avatar photos (account + team members), loaded in background
+    avatar_textures: HashMap<String, AvatarTexture>,
+    avatar_loading: HashSet<String>,
+    avatar_failed: HashSet<String>,
+    avatar_tx: mpsc::Sender<(String, Result<AvatarImage, String>)>,
+    avatar_rx: mpsc::Receiver<(String, Result<AvatarImage, String>)>,
 
     // Snow settling on interface panels (sweepable with the cursor)
     pub snow: snow::SnowSystem,
@@ -781,6 +800,7 @@ impl LauncherApp {
                 friends_initial.play_team = team;
             }
         }
+        let (avatar_tx, avatar_rx) = mpsc::channel();
         crate::platform::set_main_window(cc);
         let tray = if shot_mode {
             None
@@ -848,6 +868,11 @@ impl LauncherApp {
             window_tex,
             sidebar_glass_tex,
             menu_glass_tex,
+            avatar_textures: HashMap::new(),
+            avatar_loading: HashSet::new(),
+            avatar_failed: HashSet::new(),
+            avatar_tx,
+            avatar_rx,
             snow: snow::SnowSystem::new(),
 
             game_menu_open: false,
@@ -2608,6 +2633,76 @@ $s.Save()
         }
     }
 
+    /// Returns a cached TheButcherID avatar texture for the resolved URL.
+    pub fn avatar_texture(&self, url: &str) -> Option<(egui::TextureHandle, f32)> {
+        let url = url.trim();
+        if url.is_empty() {
+            return None;
+        }
+        self.avatar_textures
+            .get(url)
+            .map(|cached| (cached.texture.clone(), cached.aspect))
+    }
+
+    /// Loads avatar photos for the account and current team in the background.
+    /// While a photo is loading (or if it fails) the UI draws the gradient initials.
+    fn poll_avatars(&mut self, ctx: &Context) {
+        while let Ok((url, result)) = self.avatar_rx.try_recv() {
+            self.avatar_loading.remove(&url);
+            match result {
+                Ok(image) if image.width > 0 && image.height > 0 => {
+                    let color_image = egui::ColorImage::from_rgba_unmultiplied(
+                        [image.width, image.height],
+                        &image.rgba,
+                    );
+                    let texture = ctx.load_texture(
+                        format!("avatar:{}", url),
+                        color_image,
+                        egui::TextureOptions::LINEAR,
+                    );
+                    let aspect = image.width as f32 / image.height as f32;
+                    self.avatar_textures.insert(
+                        url,
+                        AvatarTexture { texture, aspect },
+                    );
+                }
+                _ => {
+                    self.avatar_failed.insert(url);
+                }
+            }
+        }
+
+        let mut wanted: Vec<String> = Vec::new();
+        if let Some(account) = &self.account {
+            let url = account.resolved_avatar_url();
+            if !url.is_empty() {
+                wanted.push(url);
+            }
+        }
+        for member in self.friends.team_members() {
+            let url = member.resolved_avatar_url();
+            if !url.is_empty() && !wanted.iter().any(|u| u == &url) {
+                wanted.push(url);
+            }
+        }
+        for url in wanted {
+            if self.avatar_textures.contains_key(&url)
+                || self.avatar_loading.contains(&url)
+                || self.avatar_failed.contains(&url)
+            {
+                continue;
+            }
+            self.avatar_loading.insert(url.clone());
+            let tx = self.avatar_tx.clone();
+            let ctx_bg = ctx.clone();
+            std::thread::spawn(move || {
+                let result = fetch_avatar_image(&url);
+                let _ = tx.send((url, result));
+                ctx_bg.request_repaint();
+            });
+        }
+    }
+
     /// Applies portable launcher preferences received from the TheButcherID
     /// account. `game_path` stays local and is never overwritten.
     fn apply_cloud_settings(&mut self, synced: &cloud::SyncedSettings) {
@@ -4192,6 +4287,7 @@ impl eframe::App for LauncherApp {
         self.maybe_auto_check_updates(ctx);
         self.poll_account(ctx);
         self.poll_progress();
+        self.poll_avatars(ctx);
         if self.mibucks_embed.pending_ticket
             && self.progress_rx.is_none()
             && self.is_signed_in()
@@ -4687,4 +4783,38 @@ fn paint_home_backdrop(
         }
     }
     p.add(egui::Shape::mesh(mesh));
+}
+
+/// Downloads and decodes an avatar photo (JPEG/PNG) with the system curl.exe.
+fn fetch_avatar_image(url: &str) -> Result<AvatarImage, String> {
+    let out = crate::game_update::hidden_command("curl.exe")
+        .args([
+            "-sS",
+            "-L",
+            "--fail",
+            "--max-time",
+            "20",
+            "-A",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TheButcherLauncher/1.11",
+            url,
+        ])
+        .output()
+        .map_err(|e| format!("curl.exe недоступен: {e}"))?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return Err("Не удалось загрузить аватар.".to_owned());
+    }
+    let image = image::load_from_memory(&out.stdout)
+        .map_err(|e| format!("Формат аватара не поддерживается: {e}"))?;
+    let image = if image.width() > 512 || image.height() > 512 {
+        image.thumbnail(512, 512)
+    } else {
+        image
+    };
+    let rgba = image.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    Ok(AvatarImage {
+        width: width as usize,
+        height: height as usize,
+        rgba: rgba.into_raw(),
+    })
 }

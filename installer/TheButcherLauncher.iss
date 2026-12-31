@@ -5,7 +5,7 @@
 ; target\release\TheButcherLauncher.exe.
 
 #define AppName "TheButcherLauncher"
-#define AppVersion "1.11.2"
+#define AppVersion "1.11.3"
 #define AppPublisher "TheButcherStudio"
 #define AppURL "https://github.com/theogyrdima/TheButcherLauncher"
 #define AppExeName "TheButcherLauncher.exe"
@@ -19,8 +19,8 @@ AppPublisher={#AppPublisher}
 AppPublisherURL={#AppURL}
 AppSupportURL={#AppURL}
 AppUpdatesURL={#AppURL}
-VersionInfoVersion=1.11.2.0
-VersionInfoProductVersion=1.11.2.0
+VersionInfoVersion=1.11.3.0
+VersionInfoProductVersion=1.11.3.0
 VersionInfoDescription={#AppName} Setup
 VersionInfoCompany={#AppPublisher}
 DefaultDirName={autopf}\{#AppName}

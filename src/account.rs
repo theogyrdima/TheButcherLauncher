@@ -279,6 +279,23 @@ impl AccountProfile {
         self.avatar_gradient.rem_euclid(6) as usize
     }
 
+    /// Resolved photo URL: TheButcherID avatar first, then the provider
+    /// picture (Google). Relative TheButcherID paths are anchored to the base URL.
+    pub fn resolved_avatar_url(&self) -> String {
+        let raw = if !self.avatar_url.trim().is_empty() {
+            self.avatar_url.trim()
+        } else {
+            self.picture.trim()
+        };
+        if raw.is_empty() {
+            String::new()
+        } else if raw.starts_with('/') {
+            format!("{}{}", thebutcherid_base_url(), raw)
+        } else {
+            raw.to_owned()
+        }
+    }
+
     pub fn initials(&self) -> String {
         let source = if !self.name.trim().is_empty() {
             self.name.trim().to_owned()

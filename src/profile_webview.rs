@@ -187,12 +187,7 @@ impl ProfileWebView {
 
 /// JSON consumed by `window.__tbSetProfile` in `assets/profile_card.html`.
 pub fn profile_payload(profile: &crate::account::AccountProfile, confirm_preview: bool) -> String {
-    let raw_avatar = profile.avatar_url.trim();
-    let avatar_url = if raw_avatar.starts_with('/') {
-        format!("{}{}", crate::account::thebutcherid_base_url(), raw_avatar)
-    } else {
-        raw_avatar.to_owned()
-    };
+    let avatar_url = profile.resolved_avatar_url();
     let email = profile.email.trim();
     serde_json::json!({
         "name": profile.display_name(),
