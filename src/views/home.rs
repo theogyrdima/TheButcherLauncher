@@ -516,20 +516,8 @@ fn draw_squad_panel(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, hero:
     let our_hosting = app.coop.as_ref().map(|c| c.hosting_relay()).unwrap_or(false);
     let joined = app.coop.as_ref().map(|c| c.state == "joined").unwrap_or(false);
 
-    // Soft shadow + translucent matte glass so the Home artwork shows through.
-    let radius = 20.0;
-    p.rect_filled(
-        Rect::from_min_size(panel.min + vec2(0.0, 10.0), panel.size()),
-        cr(radius),
-        Color32::from_rgba_unmultiplied(0, 0, 0, 66),
-    );
-    p.rect_filled(panel, cr(radius), Color32::from_rgba_unmultiplied(18, 16, 23, 150));
-    p.rect_stroke(
-        panel,
-        cr(radius),
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 34)),
-        StrokeKind::Inside,
-    );
+    // Same matte-glass background as the sidebar, no drop shadow.
+    chrome::paint_sidebar_glass_panel(p, &app.sidebar_glass_tex, panel, 20.0);
 
     let mut invite_clicked = false;
     let mut leave_clicked = false;

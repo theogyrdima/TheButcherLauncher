@@ -69,6 +69,73 @@ pub fn page_header(_app: &mut LauncherApp, ui: &mut Ui, rect: Rect, title: &str)
 
 }
 
+/// Paints a rounded matte-glass panel using the Home sidebar glass texture.
+/// The mesh clips the texture to a rounded silhouette and samples only its
+/// opaque interior, so the corners stay round without a stretched texture or
+/// drop shadow.
+pub fn paint_sidebar_glass_panel(
+    p: &egui::Painter,
+    tex: &egui::TextureHandle,
+    rect: Rect,
+    radius: f32,
+) {
+    use egui::epaint::{Mesh, Vertex};
+    let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
+    p.rect_filled(rect, cr(radius), Color32::from_rgb(65, 53, 59));
+
+    let mut pts: Vec<Pos2> = Vec::new();
+    let steps = 10usize;
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let arcs = [
+        (rect.left() + r, rect.top() + r, std::f32::consts::PI, std::f32::consts::PI + quarter),
+        (rect.right() - r, rect.top() + r, std::f32::consts::PI + quarter, std::f32::consts::TAU),
+        (rect.right() - r, rect.bottom() - r, 0.0, quarter),
+        (rect.left() + r, rect.bottom() - r, quarter, std::f32::consts::PI),
+    ];
+    for (cx, cy, a0, a1) in arcs {
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let a = a0 + (a1 - a0) * t;
+            pts.push(Pos2::new(cx + a.cos() * r, cy + a.sin() * r));
+        }
+    }
+
+    // Sample the opaque interior of sidebar_glass.png (away from its alpha corners).
+    let (u0, u1) = (0.12_f32, 0.88_f32);
+    let (v0, v1) = (0.04_f32, 0.96_f32);
+    let uv_at = |pos: Pos2| {
+        let tx = ((pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
+        let ty = ((pos.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
+        Pos2::new(u0 + tx * (u1 - u0), v0 + ty * (v1 - v0))
+    };
+    let mut mesh = Mesh::with_texture(tex.id());
+    mesh.vertices.push(Vertex {
+        pos: rect.center(),
+        uv: uv_at(rect.center()),
+        color: Color32::WHITE,
+    });
+    for pt in &pts {
+        mesh.vertices.push(Vertex {
+            pos: *pt,
+            uv: uv_at(*pt),
+            color: Color32::WHITE,
+        });
+    }
+    let n = pts.len() as u32;
+    for i in 0..n {
+        let i1 = 1 + i;
+        let i2 = 1 + ((i + 1) % n);
+        mesh.indices.extend_from_slice(&[0, i1, i2]);
+    }
+    p.add(egui::Shape::mesh(mesh));
+    p.rect_stroke(
+        rect,
+        cr(radius),
+        egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 24)),
+        egui::StrokeKind::Inside,
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Sidebar
 // ---------------------------------------------------------------------------
