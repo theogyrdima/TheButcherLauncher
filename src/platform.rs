@@ -20,6 +20,13 @@ pub fn take_exit_request() -> bool {
     EXIT_REQUEST.swap(false, Ordering::SeqCst)
 }
 
+/// Starts native Windows window dragging (HTCAPTION), which also works when
+/// the pointer started over an embedded WebView2 child window.
+pub fn start_window_drag() {
+    #[cfg(windows)]
+    win::start_window_drag();
+}
+
 pub fn notify(title: &str, body: &str) {
     #[cfg(windows)]
     win::notify(title, body);
@@ -124,6 +131,7 @@ mod win {
     #[link(name = "user32")]
     extern "system" {
         fn GetDpiForWindow(hwnd: HWND) -> u32;
+        fn ReleaseCapture() -> i32;
     }
 
     pub const WM_QUIT_TRAY: u32 = WM_APP + 2;
@@ -158,6 +166,19 @@ mod win {
 
     pub fn set_main_hwnd(hwnd: isize) {
         MAIN_HWND.store(hwnd, Ordering::SeqCst);
+    }
+
+    pub fn start_window_drag() {
+        const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+        const HTCAPTION: usize = 2;
+        unsafe {
+            let hwnd = MAIN_HWND.load(Ordering::SeqCst) as HWND;
+            if hwnd.is_null() {
+                return;
+            }
+            ReleaseCapture();
+            PostMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+        }
     }
 
     fn wide(text: &str) -> Vec<u16> {

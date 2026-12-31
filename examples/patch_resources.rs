@@ -8,7 +8,7 @@ use indexmap::IndexMap;
 
 const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="1.11.6.0" processorArchitecture="*" name="TheButcher.Launcher" type="win32"/>
+  <assemblyIdentity version="1.11.7.0" processorArchitecture="*" name="TheButcher.Launcher" type="win32"/>
   <description>TheButcherLauncher</description>
   <dependency>
     <dependentAssembly>
@@ -64,25 +64,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (key, value) in [
         ("CompanyName", "TheButcherStudio"),
         ("FileDescription", "TheButcherLauncher"),
-        ("FileVersion", "1.11.6.0"),
+        ("FileVersion", "1.11.7.0"),
         ("InternalName", "TheButcherLauncher"),
         ("LegalCopyright", "Copyright (c) 2026 TheButcherStudio"),
         ("OriginalFilename", "TheButcherLauncher.exe"),
         ("ProductName", "TheButcherLauncher"),
-        ("ProductVersion", "1.11.6.0"),
+        ("ProductVersion", "1.11.7.0"),
     ] {
         strings.insert(key.to_owned(), value.to_owned());
     }
 
     let mut info = FixedFileInfo::default();
-    // dwFileVersionMS = 0x0001_000B (1.11), dwFileVersionLS = 0x0006_0000 (6.0) -> 1.11.6.0.
+    // dwFileVersionMS = 0x0001_000B (1.11), dwFileVersionLS = 0x0007_0000 (7.0) -> 1.11.7.0.
     info.file_version = VersionU32 {
         major: 0x0001_000B,
-        minor: 0x0006_0000,
+        minor: 0x0007_0000,
     };
     info.product_version = VersionU32 {
         major: 0x0001_000B,
-        minor: 0x0006_0000,
+        minor: 0x0007_0000,
     };
 
     let version = VersionInfo {

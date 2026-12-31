@@ -3,9 +3,10 @@
 
 use crate::app::*;
 use crate::theme::*;
+use crate::fx::{ease_out_back, ease_out_cubic};
 use crate::views::friends::ellipsize_chars;
 use crate::views::home::squad_panel_rect;
-use eframe::egui::{Align2, Color32, CursorIcon, Pos2, Rect, Sense, Ui, vec2};
+use eframe::egui::{self, Align2, Color32, CursorIcon, Pos2, Rect, Sense, Ui, vec2};
 
 const ROW_H: f32 = 42.0;
 const PANEL_W: f32 = 444.0;
@@ -36,7 +37,12 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, full: Rect) {
         return;
     }
     let ctx = ui.ctx().clone();
-    let p = ui.painter().clone();
+    let enter = ctx.animate_bool_with_time(ui.id().with("play_picker_enter"), true, 0.22);
+    if enter <= 0.002 {
+        return;
+    }
+    let eased = ease_out_cubic(enter);
+    let scale = 0.96 + 0.04 * ease_out_back(enter);
     let state = app.friends.clone();
     let busy = app.friends_busy;
     let loaded = app.friends_loaded;
@@ -160,17 +166,31 @@ pub fn show(app: &mut LauncherApp, ui: &mut Ui, full: Rect) {
     let content_h = rows.len().max(1) as f32 * ROW_H;
     let view_h = content_h.min(MAX_VIEW_H);
     let panel_h = view_h + PAD * 2.0;
-    let panel = Rect::from_min_size(
+    let base_panel = Rect::from_min_size(
         Pos2::new(squad.left(), squad.top() - 10.0 - panel_h),
         vec2(PANEL_W, panel_h),
     );
+    let panel = Rect::from_min_size(
+        Pos2::new(base_panel.left(), base_panel.bottom() - base_panel.height() * scale),
+        vec2(base_panel.width() * scale, base_panel.height() * scale),
+    )
+    .translate(vec2(0.0, -(1.0 - eased) * 8.0));
+
+    let mut menu_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(full)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    menu_ui.multiply_opacity(eased);
+    let ui = &mut menu_ui;
+    let p = ui.painter().clone();
 
     // Dim backdrop that blocks the page underneath.
     let block = ui.interact(full, ui.id().with("play_picker_block"), Sense::click());
     p.rect_filled(
         full,
         cr(22.0),
-        Color32::from_rgba_unmultiplied(8, 6, 11, 104),
+        Color32::from_rgba_unmultiplied(8, 6, 11, (104.0 * eased).round() as u8),
     );
 
     // Same matte-glass background as the sidebar, no drop shadow.

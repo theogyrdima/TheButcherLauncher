@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use std::time::SystemTime;
 
 pub const APP_NAME: &str = "TheButcherLauncher";
-pub const APP_VERSION: &str = "1.11.6";
+pub const APP_VERSION: &str = "1.11.7";
 pub const SETTINGS_DIR_NAME: &str = "TheButcherLauncher";
 
 /// Built-in Discord Application ID of TheButcherLauncher.

@@ -205,15 +205,13 @@ pub fn sidebar(app: &mut LauncherApp, ui: &mut Ui, _full: Rect) {
             p.rect_filled(rect, cr(11.0), Color32::from_rgba_unmultiplied(0, 0, 0, (hover * 78.0).round() as u8));
         }
         let icon_color = mix(mix(MUTED, INK, hover * 0.6), active_ink, active);
+        // Same subtle icon motion as TheButcherID: hover nudges and scales it.
+        let icon_center = Pos2::new(rect.left() + 24.0 + hover * 2.0, rect.center().y);
+        let icon_size = (if page == Page::Friends { 16.0 } else { 17.0 }) * (1.0 + hover * 0.06);
         if page == Page::Friends {
-            crate::views::friends::draw_chat_icon(
-                &p,
-                Pos2::new(rect.left() + 24.0, rect.center().y),
-                16.0,
-                icon_color,
-            );
+            crate::views::friends::draw_chat_icon(&p, icon_center, icon_size, icon_color);
         } else {
-            icons::draw_icon(&p, page.icon(), Pos2::new(rect.left() + 24.0, rect.center().y), 17.0, icon_color);
+            icons::draw_icon(&p, page.icon(), icon_center, icon_size, icon_color);
         }
         let text_color = mix(
             mix(Color32::from_rgb(174, 174, 181), WHITE, hover * 0.65),

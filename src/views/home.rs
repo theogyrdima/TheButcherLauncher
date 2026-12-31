@@ -1,7 +1,7 @@
 //! Home screen: full-height winter hero for MiStrike.
 
 use crate::app::*;
-use crate::fx::{clamp01, ease_out_cubic};
+use crate::fx::{clamp01, ease_out_back, ease_out_cubic};
 use crate::icons::{self, Icon};
 use crate::settings;
 use crate::theme::*;
@@ -396,7 +396,7 @@ fn draw_hero(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
         let _ = btn_resp.on_hover_cursor(CursorIcon::PointingHand);
     }
 
-    draw_squad_panel(app, ui, &p, hero);
+    draw_squad_panel(app, ui, hero);
 }
 
 // ---------------------------------------------------------------------------
@@ -437,6 +437,10 @@ fn squad_button(
     let hover = ui
         .ctx()
         .animate_bool_with_time(id.with("h"), enabled && resp.hovered(), 0.14);
+    let press = ui
+        .ctx()
+        .animate_bool_with_time(id.with("press"), enabled && resp.is_pointer_button_down_on(), 0.08);
+    let rect = rect.shrink(press * 1.2);
     let radius = rect.height() * 0.5;
     let (fill, text_color) = if primary {
         (
@@ -476,14 +480,39 @@ fn squad_button(
     }
 }
 
-fn draw_squad_panel(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, hero: Rect) {
+fn draw_squad_panel(app: &mut LauncherApp, ui: &mut Ui, hero: Rect) {
     if !app.is_signed_in() || app.screenshot.is_some() || app.install_dialog.is_some() {
         return;
     }
     let ctx = ui.ctx().clone();
     let team: Vec<crate::friends::FriendProfile> = app.friends.team_members().to_vec();
     let count = team.len() + 1;
-    let panel = squad_panel_rect(hero, count);
+    let base_panel = squad_panel_rect(hero, count);
+    // Spring entrance: gentle scale-up from the bottom-left anchor + fade/slide.
+    let enter = ctx.animate_bool_with_time(
+        ui.id().with(("squad_panel_enter", count > 1)),
+        true,
+        0.34,
+    );
+    if enter <= 0.002 {
+        return;
+    }
+    let eased = ease_out_cubic(enter);
+    let scale = 0.94 + 0.06 * ease_out_back(enter);
+    let panel = Rect::from_min_size(
+        Pos2::new(base_panel.left(), base_panel.bottom() - base_panel.height() * scale),
+        vec2(base_panel.width() * scale, base_panel.height() * scale),
+    )
+    .translate(vec2(0.0, (1.0 - eased) * 8.0));
+    let mut panel_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(hero)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    panel_ui.multiply_opacity(eased);
+    let ui = &mut panel_ui;
+    let p = ui.painter().clone();
+    let p = &p;
     let my_name = app
         .account
         .as_ref()

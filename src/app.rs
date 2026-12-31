@@ -2891,7 +2891,7 @@ $s.Save()
             .unwrap_or_default();
         for event in events {
             match event.as_str() {
-                "drag" => ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag),
+                "drag" => crate::platform::start_window_drag(),
                 "edit" => self.open_profile_editor(),
                 "logout_confirm" => {
                     self.sign_out_account();
@@ -2916,7 +2916,7 @@ $s.Save()
             .unwrap_or_default();
         for event in events {
             if event == "drag" {
-                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                crate::platform::start_window_drag();
             } else if let Some(key) = event.strip_prefix("key:") {
                 self.handle_webview_key(key, ctx);
             }
@@ -2933,7 +2933,7 @@ $s.Save()
             .unwrap_or_default();
         for event in events {
             if event == "drag" {
-                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                crate::platform::start_window_drag();
             } else if let Some(key) = event.strip_prefix("key:") {
                 self.handle_webview_key(key, ctx);
             }
@@ -4386,9 +4386,9 @@ impl eframe::App for LauncherApp {
                 let p = ui.painter().clone();
 
                 // Full-window drag surface: the window can be grabbed from any free spot.
-                let drag = ui.interact(full, ui.id().with("window_drag_surface"), Sense::click_and_drag());
+                let drag = ui.interact(full, ui.id().with("window_drag_surface"), Sense::drag());
                 if drag.drag_started() {
-                    ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                    crate::platform::start_window_drag();
                 }
 
                 // Backdrop. Settings / Help are matte glass over the system: the
