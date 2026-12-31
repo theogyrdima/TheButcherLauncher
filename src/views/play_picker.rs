@@ -5,7 +5,7 @@ use crate::app::*;
 use crate::theme::*;
 use crate::views::friends::ellipsize_chars;
 use crate::views::home::squad_panel_rect;
-use eframe::egui::{Align2, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, vec2};
+use eframe::egui::{Align2, Color32, CursorIcon, Pos2, Rect, Sense, Ui, vec2};
 
 const ROW_H: f32 = 42.0;
 const PANEL_W: f32 = 444.0;

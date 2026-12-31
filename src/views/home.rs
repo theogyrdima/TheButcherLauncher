@@ -450,14 +450,6 @@ fn squad_button(
         )
     };
     p.rect_filled(rect, cr(radius), fill);
-    if !primary {
-        p.rect_stroke(
-            rect,
-            cr(radius),
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 24)),
-            StrokeKind::Inside,
-        );
-    }
     let font = medium(11.4);
     let tw = text_width(p, label, font.clone(), 0.02);
     let iw = if icon.is_some() { 17.0 } else { 0.0 };

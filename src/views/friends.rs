@@ -157,16 +157,8 @@ fn draw_btn(ui: &mut Ui, rect: Rect, spec: &BtnSpec, enabled: bool, id_salt: &st
 }
 
 pub fn draw_chat_icon(p: &egui::Painter, center: Pos2, size: f32, color: Color32) {
-    let stroke = Stroke::new((size * 0.095).max(1.2), color);
-    let r = Rect::from_center_size(center + vec2(0.0, -size * 0.06), vec2(size, size * 0.78));
-    p.rect_stroke(r, cr(size * 0.26), stroke, StrokeKind::Inside);
-    let tail = [
-        Pos2::new(r.left() + size * 0.22, r.bottom()),
-        Pos2::new(r.left() + size * 0.16, r.bottom() + size * 0.20),
-        Pos2::new(r.left() + size * 0.40, r.bottom()),
-    ];
-    p.line_segment([tail[0], tail[1]], stroke);
-    p.line_segment([tail[1], tail[2]], stroke);
+    // Exact Lucide `message-circle` path from TheButcherID's sidebar.
+    icons::draw_message_circle_icon(p, center, size, color);
 }
 
 fn avatar_colors(gradient: i64) -> (Color32, Color32) {
@@ -198,25 +190,54 @@ pub fn ellipsize_chars(text: &str, max_chars: usize) -> String {
     out
 }
 
+/// Exact initials rule from TheButcherID's `src/lib/format.ts`:
+/// one word shows 1 letter (or 2 for a very short name); multiple words show
+/// the first letters of the first two words, uppercased.
 fn initials_of(name: &str) -> String {
-    let mut parts = name.split_whitespace().filter(|p| !p.is_empty());
-    let first = parts.next().unwrap_or("?");
-    let second = parts.next();
-    let mut out = String::new();
-    if let Some(ch) = first.chars().find(|c| c.is_alphanumeric()) {
-        out.extend(ch.to_uppercase());
+    let parts: Vec<&str> = name.trim().split_whitespace().filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() {
+        return "?".to_owned();
     }
-    if let Some(part) = second {
-        if let Some(ch) = part.chars().find(|c| c.is_alphanumeric()) {
-            out.extend(ch.to_uppercase());
-        }
+    if parts.len() == 1 {
+        let word = parts[0];
+        let take = if word.chars().count() > 2 { 1 } else { 2 };
+        return word.chars().take(take).collect::<String>().to_uppercase();
     }
-    if out.is_empty() {
-        if let Some(ch) = name.chars().find(|c| c.is_alphanumeric()) {
-            out.extend(ch.to_uppercase());
-        }
+    let first = parts[0].chars().next().unwrap_or('?');
+    let second = parts[1].chars().next().unwrap_or('?');
+    format!("{first}{second}").to_uppercase()
+}
+
+/// The site's `linear-gradient(135deg, A 0%, B 100%)` clipped to a circle.
+fn paint_avatar_gradient(p: &egui::Painter, center: Pos2, radius: f32, a: Color32, b: Color32) {
+    let segments = 40usize;
+    let mut mesh = egui::Mesh::default();
+    let color_at = |dx: f32, dy: f32| {
+        let t = (0.5 + (dx + dy) / (4.0 * radius)).clamp(0.0, 1.0);
+        mix(a, b, t)
+    };
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: center,
+        uv: Pos2::ZERO,
+        color: color_at(0.0, 0.0),
+    });
+    for i in 0..segments {
+        let angle = (i as f32 / segments as f32) * std::f32::consts::TAU;
+        let (sa, ca) = angle.sin_cos();
+        let dx = ca * radius;
+        let dy = sa * radius;
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: center + vec2(dx, dy),
+            uv: Pos2::ZERO,
+            color: color_at(dx, dy),
+        });
     }
-    if out.is_empty() { "?".to_owned() } else { out }
+    for i in 0..segments {
+        let i1 = 1 + i as u32;
+        let i2 = 1 + ((i + 1) % segments) as u32;
+        mesh.indices.extend_from_slice(&[0, i1, i2]);
+    }
+    p.add(egui::Shape::mesh(mesh));
 }
 
 /// Draws a square-cropped TheButcherID avatar photo clipped to a circle.
@@ -287,12 +308,16 @@ pub fn draw_avatar_for(
         );
     } else {
         let (a, b) = avatar_colors(gradient);
-        p.circle_filled(center, inner, b);
-        p.circle_filled(center + vec2(-inner * 0.30, -inner * 0.32), inner * 0.84, a);
-        p.circle_filled(center + vec2(inner * 0.24, inner * 0.28), inner * 0.84, b.gamma_multiply(0.92));
-        p.circle_filled(center, inner * 0.72, Color32::from_rgba_unmultiplied(12, 12, 15, 82));
+        paint_avatar_gradient(p, center, inner, a, b);
+        p.circle_stroke(
+            center,
+            inner,
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 36)),
+        );
+        // Same as the site: font-size 36% of the avatar, weight ~650, tracking -0.03em.
+        let font_size = (radius * 0.72).max(10.0);
         let initials = initials_of(name);
-        let g = layout(p, &initials, bold((radius * 0.72).max(11.0)), WHITE, 0.15, f32::INFINITY, None);
+        let g = layout(p, &initials, semibold(font_size), WHITE, -0.03 * font_size, f32::INFINITY, None);
         p.galley(
             Pos2::new(center.x - g.size().x * 0.5, center.y - g.size().y * 0.5 - 0.5),
             g,
@@ -474,5 +499,21 @@ fn draw_chat_embed(app: &mut LauncherApp, ui: &mut Ui, p: &egui::Painter, conten
             content.width() - 80.0,
             None,
         );
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::initials_of;
+
+    #[test]
+    fn site_initials_match_thebutcherid() {
+        assert_eq!(initials_of("Дмитрий Волков"), "ДВ");
+        assert_eq!(initials_of("Иван Петров"), "ИП");
+        assert_eq!(initials_of("Мария"), "М");
+        assert_eq!(initials_of("ДВ"), "ДВ");
+        assert_eq!(initials_of("ab"), "AB");
+        assert_eq!(initials_of(""), "?");
     }
 }

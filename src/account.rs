@@ -279,14 +279,11 @@ impl AccountProfile {
         self.avatar_gradient.rem_euclid(6) as usize
     }
 
-    /// Resolved photo URL: TheButcherID avatar first, then the provider
-    /// picture (Google). Relative TheButcherID paths are anchored to the base URL.
+    /// Avatar URL from TheButcherID only (relative paths anchored to the site).
+    /// Provider pictures are intentionally ignored: without a site avatar the UI
+    /// uses the site's own gradient + initials instead.
     pub fn resolved_avatar_url(&self) -> String {
-        let raw = if !self.avatar_url.trim().is_empty() {
-            self.avatar_url.trim()
-        } else {
-            self.picture.trim()
-        };
+        let raw = self.avatar_url.trim();
         if raw.is_empty() {
             String::new()
         } else if raw.starts_with('/') {
@@ -2287,5 +2284,15 @@ mod tests {
         ] {
             std::env::remove_var(key);
         }
+    }
+
+    #[test]
+    fn avatar_url_is_used_without_provider_picture() {
+        let mut profile = AccountProfile::preview_thebutcher();
+        profile.picture = "https://example.com/provider-photo.jpg".to_owned();
+        profile.avatar_url.clear();
+        assert!(profile.resolved_avatar_url().is_empty());
+        profile.avatar_url = "https://thebutcherid.example/api/avatar/user-1".to_owned();
+        assert_eq!(profile.resolved_avatar_url(), profile.avatar_url);
     }
 }
